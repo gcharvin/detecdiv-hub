@@ -15,6 +15,10 @@ class Settings(BaseSettings):
     api_port: int = 8000
     matlab_command: str = "matlab"
     matlab_repo_root: str = ""
+    python_pipeline_interpreter: str = ""
+    python_pipeline_data_root: str = ""
+    python_pipeline_workspace: str = ""
+    python_pipeline_weights: str = ""
     matlab_job_checkout_root: str = ""
     matlab_git_remote: str = "origin"
     matlab_git_branch: str = "unstable"

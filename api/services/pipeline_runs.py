@@ -25,6 +25,10 @@ REQUESTED_MODES = {"auto", "server", "local"}
 PIPELINE_REF_PATH_KEYS = ("pipeline_bundle_uri", "pipeline_json_path", "export_manifest_uri")
 
 
+def python_pipeline_ready(target: ExecutionTarget) -> bool:
+    return target.supports_python and (target.metadata_json or {}).get("python_pipeline_ready") is True
+
+
 def requested_execution_target_id(payload: PipelineRunCreateRequest) -> UUID | None:
     """Accept the target in either the API field or the MATLAB client payload."""
     nested = (payload.execution or {}).get("execution_target_id")
@@ -242,6 +246,45 @@ def preflight_pipeline_run_request(
         )
 
     execution = dict(normalized.get("execution") or {})
+    engine = execution.get("engine", "matlab")
+    if engine not in ("matlab", "python"):
+        issues.append(issue("error", "unsupported_pipeline_engine", "Choose MATLAB or Python."))
+    if engine == "python":
+        if project is None or requested_mode == "local":
+            issues.append(issue("error", "python_server_project_required", "Python Hub runs need a registered server project."))
+        digest = pipeline_ref.get("sha256")
+        if (
+            not isinstance(digest, str) or len(digest) != 64
+            or any(char not in "0123456789abcdef" for char in digest)
+            or not pipeline_ref.get("pipeline_json_path")
+        ):
+            issues.append(issue("error", "python_pipeline_snapshot_required", "A Python pipeline needs a hashed JSON snapshot."))
+        if not isinstance(project_ref.get("python_manifest_path"), str) or not project_ref["python_manifest_path"]:
+            issues.append(issue("error", "python_manifest_required", "Choose a shared DetecDiv JSON project manifest."))
+        python_request = normalized["run_request"]
+        if not isinstance(python_request.get("python_targets"), list) or not python_request["python_targets"]:
+            issues.append(issue("error", "python_scope_required", "Choose the FOVs and ROIs for the Python run."))
+        gpu = python_request.get("gpu")
+        if not isinstance(gpu, dict) or gpu.get("mode") not in ("force_cpu", "force_gpu"):
+            issues.append(issue("error", "python_device_required", "Choose CPU or GPU for the Python run."))
+        if requested_target_id is None:
+            candidates = [
+                candidate for candidate in session.scalars(
+                    select(ExecutionTarget).where(ExecutionTarget.status == "online").order_by(ExecutionTarget.target_key)
+                )
+                if python_pipeline_ready(candidate)
+                and (not isinstance(gpu, dict) or gpu.get("mode") != "force_gpu" or candidate.supports_gpu)
+            ]
+            if len(candidates) == 1:
+                target = candidates[0]
+                execution["execution_target_id"] = str(target.id)
+            else:
+                issues.append(issue("error", "python_target_required", "Choose an online target with the Python pipeline runtime and requested device."))
+        if target is not None and not python_pipeline_ready(target):
+            issues.append(issue("error", "execution_target_lacks_python_pipeline", "The target has no Python pipeline runtime."))
+        if target is not None and isinstance(gpu, dict) and gpu.get("mode") == "force_gpu" and not target.supports_gpu:
+            issues.append(issue("error", "execution_target_lacks_gpu", "The Python pipeline requests a GPU."))
+        normalized["execution"] = execution
     if bool(execution.get("allow_gui")):
         issues.append(
             issue(
@@ -288,7 +331,7 @@ def preflight_pipeline_run_request(
             )
         runtime_kind = str(pipeline.runtime_kind if pipeline is not None else "").lower()
         needs_matlab = runtime_kind in {"matlab", "hybrid"} or pipeline is None
-        if needs_matlab and not target.supports_matlab:
+        if engine == "matlab" and needs_matlab and not target.supports_matlab:
             issues.append(
                 issue(
                     "error",
@@ -353,7 +396,7 @@ def preflight_pipeline_run_request(
         can_submit=can_submit,
         project_id=project.id if project is not None else None,
         pipeline_id=pipeline.id if pipeline is not None else payload.pipeline_id,
-        execution_target_id=requested_target_id,
+        execution_target_id=target.id if engine == "python" and target is not None else requested_target_id,
         normalized_payload=normalized,
         issues=issues,
     )
@@ -404,17 +447,23 @@ def create_pipeline_run_job(
     if payload.project_id is not None and project is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Project not found")
 
-    preflight.normalized_payload["execution"] = pin_execution(
-        session, preflight.normalized_payload.get("execution") or {}
-    )
+    execution = preflight.normalized_payload["execution"]
+    if execution.get("engine") == "python":
+        for key in ("code_commit", "code_ref", "code_version"):
+            execution.pop(key, None)
+    else:
+        preflight.normalized_payload["execution"] = pin_execution(session, execution)
     requested_target_id = requested_execution_target_id(payload)
     # Unspecified targets remain unassigned while queued. A compatible worker
     # selects itself atomically at claim time, so changing capacity elsewhere
     # does not require resubmitting the run or changing its pinned code SHA.
-    versioned_target(session, requested_target_id)
-    code_target_id = requested_target_id
+    if execution.get("engine") == "python":
+        code_target_id = preflight.execution_target_id
+    else:
+        versioned_target(session, requested_target_id)
+        code_target_id = requested_target_id
     context = dict(preflight.normalized_payload.get("client_context") or {})
-    context["target_selection"] = "explicit" if code_target_id else "automatic"
+    context["target_selection"] = "explicit" if requested_target_id else "automatic"
     preflight.normalized_payload["client_context"] = context
     if code_target_id:
         preflight.normalized_payload["execution"]["execution_target_id"] = str(code_target_id)

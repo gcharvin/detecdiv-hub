@@ -404,6 +404,14 @@ def apply_worker_job_filters(
     allowed_job_kinds: tuple[str, ...],
     excluded_job_kinds: tuple[str, ...] = (),
 ):
+    kind = func.coalesce(Job.params_json["job_kind"].as_string(), "generic")
+    engine = func.coalesce(Job.params_json["execution"]["engine"].as_string(), "matlab")
+    if target is None or not (
+        target.supports_python and (target.metadata_json or {}).get("python_pipeline_ready") is True
+    ):
+        stmt = stmt.where((kind != "pipeline_run") | (engine != "python"))
+    if target is not None and (target.metadata_json or {}).get("python_pipeline_ready") is True and not target.supports_matlab:
+        stmt = stmt.where((kind != "pipeline_run") | (engine == "python"))
     if target is not None:
         if claim_unassigned_jobs:
             stmt = stmt.where((Job.execution_target_id.is_(None)) | (Job.execution_target_id == target.id))
@@ -595,7 +603,12 @@ def execute_job(job: Job) -> dict:
                     pause_qwen_for_gpu_job(settings=get_settings())
                 except GpuArbitrationError as exc:
                     raise RuntimeError(f"GPU arbitration blocked this pipeline job: {exc}") from exc
-            result_json = execute_pipeline_run_job(session, job=job_record)
+            if (job_record.params_json.get("execution") or {}).get("engine") == "python":
+                from worker.python_pipeline_executor import execute_python_pipeline
+
+                result_json = execute_python_pipeline(session, job=job_record)
+            else:
+                result_json = execute_pipeline_run_job(session, job=job_record)
             result_json["worker_instance"] = get_worker_instance_id()
             return result_json
     if job_kind == "project_indexing":

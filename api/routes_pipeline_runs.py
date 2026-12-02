@@ -216,6 +216,12 @@ def update_pipeline_run(
             status_code=status.HTTP_409_CONFLICT,
             detail="Running pipeline runs cannot be edited",
         )
+    saved_execution = (job.params_json or {}).get("execution") or {}
+    if saved_execution.get("engine") == "python" or (
+        payload.execution is not None and "engine" in payload.execution
+        and payload.execution["engine"] != "matlab"
+    ):
+        raise HTTPException(status_code=409, detail="Prepare and submit a new run to change a Python pipeline.")
     current_project_id = payload.project_id or job.project_id
     if current_project_id is not None:
         project = ensure_project_readable(db.get(Project, current_project_id), current_user)
