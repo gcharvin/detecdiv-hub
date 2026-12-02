@@ -323,7 +323,7 @@ def preflight_pipeline_run_request(
         if target.status != "online":
             issues.append(
                 issue(
-                    "warning",
+                    "error" if engine == "python" else "warning",
                     "execution_target_not_online",
                     "Requested execution target is not currently online.",
                     {"target_status": target.status},
@@ -449,8 +449,24 @@ def create_pipeline_run_job(
 
     execution = preflight.normalized_payload["execution"]
     if execution.get("engine") == "python":
-        for key in ("code_commit", "code_ref", "code_version"):
-            execution.pop(key, None)
+        params = preflight.normalized_payload
+        execution = {
+            "engine": "python", "requested_mode": "server", "save_project": False,
+            "allow_gui": False, "interactive": False,
+        }
+        params["execution"] = execution
+        params["project_ref"] = {
+            "project_id": str(project.id),
+            "python_manifest_path": params["project_ref"]["python_manifest_path"],
+        }
+        params["pipeline_ref"] = {
+            key: params["pipeline_ref"][key] for key in ("pipeline_json_path", "sha256")
+        }
+        params["run_request"] = {
+            key: params["run_request"][key]
+            for key in ("run_id", "description", "python_targets", "selection", "gpu")
+            if key in params["run_request"]
+        }
     else:
         preflight.normalized_payload["execution"] = pin_execution(session, execution)
     requested_target_id = requested_execution_target_id(payload)

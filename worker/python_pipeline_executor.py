@@ -10,7 +10,7 @@ from sqlalchemy import select
 from api.config import get_settings
 from api.models import ExecutionTarget, Job, Project
 from api.services.project_deletion import resolve_project_location_paths
-from worker.executors.matlab_executor import MatlabCommandForcedStop, run_matlab_command
+from worker.executors.matlab_executor import MatlabCommandForcedStop, run_contained_command
 from worker.pipeline_run_executor import (
     PipelineRunCancelled, attach_pipeline_run_artifacts, record_pipeline_process_scope,
     update_job_heartbeat,
@@ -67,19 +67,21 @@ def execute_python_pipeline(session, *, job):
         session.commit()
         return row.status == "cancelling" or row.force_stop_requested_at is not None
 
-    env = dict(os.environ)
-    for key in ("DETECDIV_HUB_DATABASE_URL", "DETECDIV_HUB_EXTERNAL_CREDENTIALS_SECRET", "PYTHONPATH", "PYTHONHOME"):
-        env.pop(key, None)
+    env = {key: value for key, value in os.environ.items() if key in {
+        "PATH", "HOME", "LANG", "LC_ALL", "LD_LIBRARY_PATH", "CUDA_VISIBLE_DEVICES",
+        "OMP_NUM_THREADS", "MKL_NUM_THREADS", "OPENBLAS_NUM_THREADS", "SYSTEMROOT",
+    }}
     if device == "cpu":
         env["CUDA_VISIBLE_DEVICES"] = ""
     result = {}
     try:
-        completed = run_matlab_command(
+        completed = run_contained_command(
             [settings.python_pipeline_interpreter, "-I", "-m", "detecdiv_explorer.hub_pipeline_worker", str(run_file)],
             cwd=str(folder), env=env, stdout_path=stdout, stderr_path=stderr,
             force_stop_callback=stop_requested,
             started_callback=lambda pid: record_pipeline_process_scope(session, job=job, pid=pid),
             heartbeat_callback=lambda: update_job_heartbeat(session, job=job),
+            heartbeat_interval_sec=10.0, progress_callback=None,
         )
         if completed.returncode:
             raise RuntimeError(f"Python pipeline failed (exit {completed.returncode}) · {completed.stderr.strip()[-1800:]}")
