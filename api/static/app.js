@@ -341,8 +341,6 @@ const els = {
   deploymentWorkerStatus: document.querySelector("#deployment-worker-status"),
   deploymentHeartbeatStatus: document.querySelector("#deployment-heartbeat-status"),
   deploymentVersionStatus: document.querySelector("#deployment-version-status"),
-  executionTargetHealthWarning: document.querySelector("#execution-target-health-warning"),
-  executionTargetReadonlyNotice: document.querySelector("#execution-target-readonly-notice"),
   archiveSettingsRefreshButton: document.querySelector("#archive-settings-refresh-button"),
   archiveSettingsSaveButton: document.querySelector("#archive-settings-save-button"),
   archiveSettingsRoot: document.querySelector("#archive-settings-root"),
@@ -473,9 +471,8 @@ const els = {
   executionTargetMatlabMaxThreads: document.querySelector("#execution-target-matlab-max-threads"),
   executionTargetWorkerInstances: document.querySelector("#execution-target-worker-instances"),
   executionTargetDrainNewJobs: document.querySelector("#execution-target-drain-new-jobs"),
-  executionTargetsTableBody: document.querySelector("#execution-targets-table tbody"),
-  executionTargetWorkerSummary: document.querySelector("#execution-target-worker-summary"),
-  executionTargetWorkersTableBody: document.querySelector("#execution-target-workers-table tbody"),
+  executionTargetCards: document.querySelector("#execution-target-cards"),
+  executionTargetSelect: document.querySelector("#execution-target-select"),
   executionTargetQueuedJobsTableBody: document.querySelector("#execution-target-queued-jobs-table tbody"),
   purgeQueuedJobsButton: document.querySelector("#purge-queued-jobs-button"),
   purgeQueuedJobsKind: document.querySelector("#purge-queued-jobs-kind"),
@@ -504,7 +501,10 @@ let lastPollSucceededAt = null;
 let yeastSearchDebounceHandle = null;
 const pageKind = document.body?.dataset?.page || "";
 const isExecutionTargetsPage = pageKind === "admin-execution-targets";
+const isExecutionSettingsPage = pageKind === "admin-execution-settings";
 const isAdminPage = (pageKind === "admin" || pageKind.startsWith("admin-")) && !isExecutionTargetsPage;
+let requestedExecutionTarget = isExecutionSettingsPage
+  ? new URLSearchParams(location.search).get("target") : null;
 
 const pageFlags = {
   hasDashboardView: pageKind === "dashboard",
@@ -518,7 +518,8 @@ const pageFlags = {
   hasProjectDetail: Boolean(els.detailContent),
   hasPipelinesView: Boolean(els.pipelinesTableBody),
   hasPipelineRunsView: pageKind === "project" && Boolean(els.pipelineRunsTableBody),
-  hasExecutionTargetsView: isExecutionTargetsPage && Boolean(els.executionTargetsTableBody),
+  hasExecutionTargetsView: isExecutionTargetsPage && Boolean(els.executionTargetCards),
+  hasExecutionSettingsView: isExecutionSettingsPage && Boolean(els.executionTargetSelect),
   hasUsersView: pageKind === "admin-users" && Boolean(els.usersTableBody),
   hasSessionsView: pageKind === "admin-sessions" && Boolean(els.sessionsTableBody),
   hasExternalElnAdminView: pageKind === "admin-external-eln" && Boolean(els.externalMatchCandidatesTableBody),
@@ -548,8 +549,8 @@ function getSidebarActiveRoute() {
   if (pageKind === "admin-raw-preview-quality") {
     return "admin-raw-preview-quality";
   }
-  if (pageKind === "admin-execution-targets") {
-    return "admin-execution-targets";
+  if (isExecutionTargetsPage || isExecutionSettingsPage) {
+    return pageKind;
   }
   if (pageKind === "admin-users") {
     return "admin-users";
@@ -770,6 +771,7 @@ function initializeAppLayout() {
     adminBranch.className = "sidebar-branch";
     const adminItems = [
       { label: "General", href: "/web/admin.html", route: "admin-general" },
+      { label: "Execution Settings", href: "/web/admin-execution-settings.html", route: "admin-execution-settings", adminOnly: true },
       { label: "Raw Preview Quality", href: "/web/admin-raw-preview-quality.html", route: "admin-raw-preview-quality" },
       { label: "User Accounts", href: "/web/admin-users.html", route: "admin-users" },
       { label: "Sessions", href: "/web/admin-sessions.html", route: "admin-sessions" },
@@ -782,6 +784,10 @@ function initializeAppLayout() {
       link.href = item.href;
       link.textContent = item.label;
       link.className = "sidebar-link";
+      if (item.adminOnly) {
+        link.dataset.executionAdmin = "";
+        link.classList.toggle("hidden", !isAdmin());
+      }
       if (item.route === activeRoute) {
         link.classList.add("active");
         link.setAttribute("aria-current", "page");
@@ -1578,7 +1584,7 @@ function updateSessionUi() {
       els.adminDeniedPanel.classList.toggle("hidden", authenticated || !state.userKey);
     }
   } else if (pageFlags.hasAdminView) {
-    const allowed = canAccessAdminPortal();
+    const allowed = isExecutionSettingsPage ? isAdmin() : canAccessAdminPortal();
     if (els.adminContent) {
       els.adminContent.classList.toggle("hidden", !allowed);
     }
@@ -1592,10 +1598,13 @@ function updateSessionUi() {
 }
 
 function updateExecutionTargetAccessControls() {
-  if (!pageFlags.hasExecutionTargetsView) {
+  const readOnly = !isAdmin();
+  for (const control of document.querySelectorAll("[data-execution-admin]")) {
+    control.classList.toggle("hidden", readOnly);
+  }
+  if (!pageFlags.hasExecutionTargetsView && !pageFlags.hasExecutionSettingsView) {
     return;
   }
-  const readOnly = !isAdmin();
   const adminOnlyControls = [
     els.newExecutionTargetButton,
     els.cancelExecutionTargetEditButton,
@@ -1646,10 +1655,74 @@ function updateExecutionTargetAccessControls() {
       els.applyExecutionTargetDrainButton.disabled = !state.selectedExecutionTarget;
     }
   }
-  if (els.executionTargetReadonlyNotice) {
-    els.executionTargetReadonlyNotice.classList.toggle("hidden", !readOnly || !state.currentUser);
+  if (state.currentUser?.role !== "admin") {
+    document.querySelector("#execution-worker-onboarding")?.classList.add("hidden");
+    clearWorkerInvitation();
   }
 }
+
+function clearWorkerInvitation() {
+  const code = document.querySelector("#worker-invitation-code");
+  if (code) code.value = "";
+  document.querySelector("#worker-invitation-result")?.classList.add("hidden");
+}
+
+async function refreshWorkerInvitation() {
+  const panel = document.querySelector("#execution-worker-onboarding");
+  if (!panel || state.currentUser?.role !== "admin" || location.protocol !== "https:") return;
+  const token = state.sessionToken;
+  try {
+    const response = await fetch("/worker-api/v1/setup", { headers: authHeaders() });
+    const available = response.ok && (await response.json()).available === true;
+    if (token === state.sessionToken) panel.classList.toggle("hidden", !available);
+  } catch {
+    panel.classList.add("hidden");
+  }
+}
+
+const workerInvitationForm = document.querySelector("#worker-invitation-form");
+function renderInvitationCapacity() {
+  if (!workerInvitationForm) return;
+  const { target, memory } = workerInvitationForm.elements;
+  const output = document.querySelector("#worker-invitation-capacity");
+  const selected = state.executionTargets.find((entry) => entry.target_key === target.value.trim());
+  const resources = selected?.metadata_json?.https_worker_resources;
+  if (resources?.host_ram_mib) {
+    memory.max = Math.min(512, Math.floor(resources.host_ram_mib / 1024));
+    output.textContent = `Last reported on this machine: ${workerMemoryLabel(resources.host_ram_mib)} RAM`
+      + (resources.host_cpu_count ? ` and ${resources.host_cpu_count} logical CPUs.` : ".");
+  } else {
+    memory.max = 512;
+    output.textContent = "The worker installer measures the machine’s capacity and checks this limit before starting.";
+  }
+}
+workerInvitationForm?.elements.target.addEventListener("input", renderInvitationCapacity);
+workerInvitationForm?.addEventListener("submit", async (event) => {
+  event.preventDefault();
+  clearWorkerInvitation();
+  const feedback = document.querySelector("#worker-invitation-feedback");
+  const button = workerInvitationForm.querySelector("button");
+  const values = new FormData(workerInvitationForm);
+  const token = state.sessionToken;
+  const payload = {
+    target_key: values.get("target").trim(), engine: "python",
+    memory_mib: values.get("memory") ? Number(values.get("memory")) * 1024 : null,
+  };
+  feedback.textContent = "";
+  button.disabled = true;
+  try {
+    const invitation = await apiPost("/worker-api/v1/enrollment", payload);
+    if (token !== state.sessionToken) return;
+    document.querySelector("#worker-invitation-url").value = location.origin;
+    document.querySelector("#worker-invitation-code").value = invitation.code;
+    document.querySelector("#worker-invitation-result").classList.remove("hidden");
+    refreshExecutionTargets().catch(() => {});
+  } catch (error) {
+    feedback.textContent = error.message;
+  } finally {
+    button.disabled = false;
+  }
+});
 
 function setSummary(summary) {
   state.summary = summary;
@@ -3015,109 +3088,151 @@ function openJsonInNewTab(value, filename) {
 }
 
 function renderExecutionTargets() {
-  if (!els.executionTargetsTableBody) {
+  if (els.executionTargetCards) {
+    renderExecutionTargetCards();
+    renderExecutionQueue();
+    renderExecutionJobMix();
+  }
+  if (!els.executionTargetSelect) return;
+  const select = els.executionTargetSelect;
+  const options = Array.from(select.options);
+  if (options.length !== state.executionTargets.length + 1
+      || state.executionTargets.some((target, index) =>
+        options[index + 1].value !== String(target.id) || options[index + 1].text !== target.display_name)) {
+    select.replaceChildren(new Option("New target", ""), ...state.executionTargets.map(
+      (target) => new Option(target.display_name, target.id)
+    ));
+  }
+  select.value = state.editingExecutionTarget?.id || "";
+  els.executionTargetEditorMode.textContent = state.editingExecutionTarget
+    ? state.editingExecutionTarget.display_name : "New target";
+  const target = state.editingExecutionTarget;
+  els.applyExecutionTargetDrainButton.textContent = target?.metadata_json?.drain_new_jobs
+    ? "Disable drain" : "Apply drain";
+  els.openExecutionTargetConfigButton.disabled = !target;
+  updateExecutionTargetAccessControls();
+}
+
+function renderExecutionTargetCards() {
+  const container = els.executionTargetCards;
+  const currentCards = new Map(
+    Array.from(container.children, (card) => [card.dataset.targetId, card])
+  );
+  if (!state.executionTargets.length) {
+    container.innerHTML = '<div class="panel execution-empty">No execution targets configured.</div>';
     return;
   }
-  els.executionTargetsTableBody.innerHTML = "";
-  for (const target of state.executionTargets) {
-    const tr = document.createElement("tr");
-    if (state.selectedExecutionTarget && String(state.selectedExecutionTarget.id) === String(target.id)) {
-      tr.classList.add("selected");
+  for (const [index, target] of state.executionTargets.entries()) {
+    const id = String(target.id);
+    let card = currentCards.get(id);
+    currentCards.delete(id);
+    if (!card) {
+      card = document.createElement("article");
+      card.className = "panel execution-machine";
+      card.dataset.targetId = id;
+      card.innerHTML = `
+        <header class="execution-section-header">
+          <div class="execution-machine-title">
+            <h3></h3>
+            <span class="execution-state"></span>
+          </div>
+          <a class="button-link" aria-label="Target settings">Settings</a>
+        </header>
+        <dl class="execution-machine-facts"></dl>
+        <p class="execution-capacity-warning hidden"></p>
+        <div class="table-wrap">
+          <table class="execution-worker-table">
+            <thead>
+              <tr>
+                <th scope="col">Worker</th>
+                <th scope="col">Status</th>
+                <th scope="col">Current job</th>
+                <th scope="col">CPU</th>
+                <th scope="col">RAM job / limit</th>
+                <th scope="col">GPU memory</th>
+                <th scope="col">Last seen</th>
+              </tr>
+            </thead>
+            <tbody></tbody>
+          </table>
+        </div>`;
     }
-    const workerSnapshot = executionTargetWorkerSnapshot(target);
-    const workerHealth = workerSnapshot.workerHealthSummary || {};
-    const maxConcurrentJobs = workerSnapshot.maxConcurrentJobs || "";
-    const matlabMaxThreads = target.metadata_json?.matlab_max_threads || "";
-    const detectedCpuCounts = [...new Set(workerSnapshot.workerEntries
-      .map((entry) => Number(entry.workerHealth.host_cpu_count || entry.workerHealth.available_cpu_count || 0))
-      .filter((count) => count > 0))].sort((a, b) => a - b);
-    const drainNewJobs = Boolean(target.metadata_json?.drain_new_jobs);
-    const workerSlots = maxConcurrentJobs || "";
-    let healthLabel = workerHealth.health || target.status || "unknown";
-    if (drainNewJobs && workerSnapshot.busyWorkerCount > 0) {
-      healthLabel = `draining (${workerSnapshot.busyWorkerCount}${workerSlots ? `/${workerSlots}` : ""} slots used)`;
-    } else if (drainNewJobs) {
-      healthLabel = "drained";
-    } else if (workerSnapshot.busyWorkerCount > 0) {
-      healthLabel = `busy (${workerSnapshot.busyWorkerCount}${workerSlots ? `/${workerSlots}` : ""} slots used)`;
-    } else if (workerHealth.capacity_full) {
-      healthLabel = "capacity full";
+    if (container.children[index] !== card) {
+      container.insertBefore(card, container.children[index] || null);
     }
-    tr.innerHTML = `
-      <td>${target.display_name}</td>
-      <td>${target.target_kind}</td>
-      <td>${target.host_name || ""}</td>
-      <td>${target.supports_matlab ? "yes" : "no"}</td>
-      <td>${target.supports_python ? "yes" : "no"}</td>
-      <td>${target.supports_gpu ? "yes" : "no"}</td>
-      <td>${maxConcurrentJobs || ""}</td>
-      <td>${workerSnapshot.activeWorkerCount}/${workerSnapshot.registeredWorkerCount}</td>
-      <td>${detectedCpuCounts.join(", ")}</td>
-      <td>${matlabMaxThreads || ""}</td>
-      <td>${target.status}</td>
-      <td>${healthLabel}</td>
-      <td>${formatTimestamp(workerSnapshot.heartbeatLabel || workerHealth.last_seen_at || workerHealth.claimed_at || null)}</td>
-    `;
-    tr.addEventListener("click", () => loadExecutionTargetIntoForm(target));
-    els.executionTargetsTableBody.appendChild(tr);
+    const snapshot = executionTargetWorkerSnapshot(target);
+    renderExecutionTargetCard(card, target, snapshot);
   }
-  if (els.executionTargetEditorMode && els.saveExecutionTargetButton) {
-    if (state.editingExecutionTarget) {
-      els.executionTargetEditorMode.textContent = `Edit mode: ${state.editingExecutionTarget.display_name}`;
-      els.saveExecutionTargetButton.textContent = "Save settings";
-    } else {
-      els.executionTargetEditorMode.textContent = "Create mode.";
-      els.saveExecutionTargetButton.textContent = "Save settings";
-    }
+  for (const card of currentCards.values()) card.remove();
+}
+
+function renderExecutionTargetCard(card, target, snapshot) {
+  const metadata = target.metadata_json || {};
+  const name = target.display_name || target.target_key || "Execution target";
+  const settings = card.querySelector("a");
+  settings.href = `/web/admin-execution-settings.html?target=${encodeURIComponent(target.id)}#target-settings`;
+  settings.setAttribute("aria-label", `Settings for ${name}`);
+  settings.classList.toggle("hidden", !isAdmin());
+  card.querySelector("h3").textContent = name;
+  card.querySelector("table").setAttribute("aria-label", `Workers on ${name}`);
+
+  const health = snapshot.workerHealthSummary.health || target.status || "unknown";
+  let status = "Offline";
+  let tone = "muted";
+  if (metadata.drain_new_jobs) {
+    status = snapshot.busyWorkerCount ? "Draining" : "Drained";
+    tone = "warn";
+  } else if (snapshot.busyWorkerCount) {
+    status = "Busy";
+    tone = "accent";
+  } else if (snapshot.errorWorkerCount || health === "error") {
+    status = "Error";
+    tone = "danger";
+  } else if (target.status === "online" && snapshot.activeWorkerCount) {
+    status = "Online";
+    tone = "ok";
+  } else if (target.status === "online" && !snapshot.registeredWorkerCount) {
+    status = "No active workers";
   }
-  if (els.cancelExecutionTargetEditButton) {
-    els.cancelExecutionTargetEditButton.disabled = !state.editingExecutionTarget;
-  }
-  if (els.applyWorkerInstancesButton) {
-    els.applyWorkerInstancesButton.disabled = !state.selectedExecutionTarget;
-  }
-  if (els.applyExecutionTargetDrainButton) {
-    els.applyExecutionTargetDrainButton.disabled = !state.selectedExecutionTarget;
-    els.applyExecutionTargetDrainButton.textContent = (state.selectedExecutionTarget?.metadata_json?.drain_new_jobs)
-      ? "Disable drain"
-      : "Apply drain";
-  }
-  if (els.openExecutionTargetConfigButton) {
-    els.openExecutionTargetConfigButton.disabled = !state.selectedExecutionTarget;
-  }
-  if (!state.selectedExecutionTarget) {
-    if (els.executionTargetWorkerSummary) {
-      els.executionTargetWorkerSummary.textContent = "Select a target to inspect worker activity.";
-    }
-    if (els.executionTargetWorkersTableBody) {
-      els.executionTargetWorkersTableBody.innerHTML = "";
-    }
-    if (els.executionTargetJobMixTableBody) {
-      els.executionTargetJobMixTableBody.innerHTML = "";
-    }
-    if (els.executionTargetHealthWarning) {
-      els.executionTargetHealthWarning.classList.add("hidden");
-      els.executionTargetHealthWarning.textContent = "";
-    }
-  } else {
-    renderExecutionTargetWorkerPanels(state.selectedExecutionTarget);
-    const snapshot = executionTargetWorkerSnapshot(state.selectedExecutionTarget);
-    if (els.executionTargetHealthWarning) {
-      if (snapshot.mismatch.length) {
-        els.executionTargetHealthWarning.textContent = `Capacity mismatch: ${snapshot.mismatch.join("; ")}.`;
-        els.executionTargetHealthWarning.classList.remove("hidden");
-        els.executionTargetHealthWarning.classList.remove("ok");
-        els.executionTargetHealthWarning.classList.add("warn");
-      } else {
-        els.executionTargetHealthWarning.classList.add("hidden");
-        els.executionTargetHealthWarning.textContent = "";
-        els.executionTargetHealthWarning.classList.remove("warn", "ok");
-      }
-    }
-  }
-  renderDeploymentAwareness();
-  renderPipelineRunBuilder();
-  updateExecutionTargetAccessControls();
+  const statusLabel = card.querySelector(".execution-state");
+  statusLabel.textContent = status;
+  statusLabel.dataset.tone = tone;
+
+  const resources = metadata.https_worker_resources;
+  const hostCpus = resources?.host_cpu_count || [...new Set(snapshot.workerEntries
+    .map(({ workerHealth }) => Number(workerHealth.host_cpu_count || workerHealth.available_cpu_count || 0))
+    .filter((count) => count > 0))].sort((a, b) => a - b).join(", ");
+  const capabilities = [
+    target.supports_python && "Python",
+    target.supports_matlab && "MATLAB",
+    target.supports_gpu ? "GPU" : "CPU only",
+  ].filter(Boolean);
+  const workerCounts = [`${snapshot.activeWorkerCount}/${snapshot.desiredWorkers || snapshot.registeredWorkerCount} active`];
+  if (snapshot.busyWorkerCount) workerCounts.push(`${snapshot.busyWorkerCount} busy`);
+  if (snapshot.staleWorkerCount) workerCounts.push(`${snapshot.staleWorkerCount} stale`);
+
+  const facts = [
+    ["Workers", workerCounts.join(" · ")],
+    ["Capabilities", capabilities.join(" · ")],
+    ["Host", target.host_name || snapshot.workerHealthSummary.worker_host],
+    ["Host CPUs", hostCpus],
+    ["Worker CPU limit", resources?.cpu_limit_cores && `${formatCpuCores(resources.cpu_limit_cores)} cores`],
+    ["Host RAM", resources?.host_ram_mib && workerMemoryLabel(resources.host_ram_mib)],
+    ["Worker RAM limit", resources?.memory_limit_mib && workerMemoryLabel(resources.memory_limit_mib)],
+    ["Requested RAM limit", metadata.https_worker_memory_mib !== resources?.memory_limit_mib
+      && metadata.https_worker_memory_mib && workerMemoryLabel(metadata.https_worker_memory_mib)],
+    ["Concurrent jobs", snapshot.maxConcurrentJobs],
+    ["MATLAB threads", metadata.matlab_max_threads],
+  ];
+  card.querySelector("dl").innerHTML = facts
+    .filter(([, value]) => value)
+    .map(([label, value]) => `<div><dt>${label}</dt><dd>${escapeHtml(value)}</dd></div>`)
+    .join("");
+
+  const warning = card.querySelector(".execution-capacity-warning");
+  warning.classList.toggle("hidden", !snapshot.mismatch.length);
+  warning.textContent = snapshot.mismatch.length ? `Capacity mismatch · ${snapshot.mismatch.join(" · ")}` : "";
+  renderExecutionWorkers(card.querySelector("tbody"), target, snapshot.workerEntries);
 }
 
 function jobKindLabel(job) {
@@ -3153,7 +3268,7 @@ function groupedQueuedJobs(jobs) {
     const runId = job?.params_json?.storage_optimization_run_id;
     const datasetId = job?.raw_dataset_id;
     const key = ["storage_optimization", "storage_optimization_scan", "storage_optimization_chunk"].includes(kind) && (datasetId || runId)
-      ? `storage_optimization:${datasetId || runId}`
+      ? `storage_optimization:${job.execution_target_id || "unassigned"}:${datasetId || runId}`
       : `job:${job.id}`;
     const group = grouped.get(key);
     if (group) {
@@ -3384,158 +3499,94 @@ function deploymentVersionSnapshot() {
   };
 }
 
-function renderExecutionTargetWorkerPanels(target) {
+function renderExecutionWorkers(body, target, workerEntries) {
   const targetJobs = executionTargetJobs(target);
-  const snapshot = executionTargetWorkerSnapshot(target);
-  const workerEntries = snapshot.workerEntries;
-  const queuedJobs = targetJobs.filter((job) => job.status === "queued");
-  const cancellingJobs = targetJobs.filter((job) => job.status === "cancelling");
+  const workers = workerEntries.map((entry) => ({ ...entry, active: workerIsActive(entry.workerHealth) }));
+  workers.sort((a, b) => Number(b.active) - Number(a.active));
+  const rows = workers.map(({ workerId, workerHealth, active }) => {
+    const currentJobId = String(workerHealth.current_job_id || "");
+    const currentJob = currentJobId && state.jobs.find((job) => String(job.id) === currentJobId);
+    const kind = currentJob ? jobKindLabel(currentJob) : jobKindLabel(workerHealth.current_job_kind || "");
+    const jobStatus = currentJob?.status || workerHealth.current_job_status;
+    const started = currentJob?.started_at || workerHealth.current_job_started_at;
+    const jobDetails = [kind, currentJob?.requested_by && userLabelForKey(currentJob.requested_by),
+      jobStatus, started && formatTimestamp(started)].filter(Boolean).map(escapeHtml).join(" · ");
+    const jobLabel = escapeHtml(currentJob ? jobDisplayId(currentJob) : shortText(currentJobId, 12));
+    const jobLink = currentJob?.project_id
+      ? `<a href="/web/project.html?id=${encodeURIComponent(currentJob.project_id)}">${jobLabel}</a>`
+      : jobLabel;
+    const health = active ? (workerHealth.health || "unknown") : "stale";
+    const tone = ["idle", "online"].includes(health) ? "ok"
+      : health === "busy" ? "accent" : health === "error" ? "danger" : "muted";
+    const error = String(workerHealth.last_error || "");
+    const cpuBudget = active ? `${workerHealth.cpu_allocated_cores ?? "—"} / ${workerHealth.cpu_limit_cores ?? "—"}` : "—";
+    const cpuUsage = workerCpuUsageLabel(workerHealth, currentJob, targetJobs);
+    const ram = active ? `${workerMemoryLabel(workerHealth.ram_allocated_mb)} / ${workerMemoryLabel(workerHealth.ram_limit_mb)}` : "—";
+    return `
+      <tr>
+        <th scope="row">${escapeHtml(workerId)}</th>
+        <td><span class="execution-state" data-tone="${tone}">${escapeHtml(health)}</span>
+          ${error ? `<small class="execution-worker-error" title="${escapeHtml(error)}">${escapeHtml(shortText(error, 120))}</small>` : ""}</td>
+        <td>${currentJobId ? `${jobLink}<small>${jobDetails}</small>` : "—"}</td>
+        <td title="Allocated CPU cores / worker limit">${escapeHtml(cpuBudget)}
+          ${cpuUsage ? `<small>${escapeHtml(cpuUsage)}</small>` : ""}</td>
+        <td>${escapeHtml(ram)}</td>
+        <td>${active && target.supports_gpu ? escapeHtml(workerVramLabel(workerHealth)) : "—"}</td>
+        <td>${escapeHtml(formatTimestamp(workerHealth.last_seen_at || workerHealth.claimed_at)) || "—"}</td>
+      </tr>`;
+  });
+  const html = rows.join("") || '<tr><td class="execution-empty" colspan="7">No workers registered.</td></tr>';
+  if (body.innerHTML !== html) body.innerHTML = html;
+}
 
-  if (els.executionTargetWorkerSummary) {
-    els.executionTargetWorkerSummary.textContent =
-      `${snapshot.activeWorkerCount}/${snapshot.registeredWorkerCount} worker records active on ${target.display_name}. `
-      + `${snapshot.busyWorkerCount} busy, ${snapshot.staleWorkerCount} stale, ${queuedJobs.length} queued, ${cancellingJobs.length} cancelling.`
-      + (snapshot.desiredWorkers ? ` Target ${snapshot.desiredWorkers}. ${target.metadata_json?.worker_autoscale_enabled !== false ? `Automatic; baseline ${target.metadata_json?.worker_instances_baseline || 6}.` : "Manual."}` : "")
-      + (snapshot.maxConcurrentJobs ? ` Max concurrent jobs ${snapshot.maxConcurrentJobs}.` : "");
-  }
-
-  if (els.executionTargetWorkersTableBody) {
-    els.executionTargetWorkersTableBody.innerHTML = "";
-    for (const { workerId, workerHealth } of workerEntries) {
-      const tr = document.createElement("tr");
-      const currentJobId = String(workerHealth.current_job_id || "");
-      const currentJob = currentJobId
-        ? targetJobs.find((job) => String(job.id) === currentJobId) || state.jobs.find((job) => String(job.id) === currentJobId) || null
-        : null;
-      const currentJobKind = currentJob ? jobKindLabel(currentJob) : (workerHealth.current_job_kind || "");
-      const currentJobStatus = currentJob?.status || workerHealth.current_job_status || "";
-      const currentJobStartedAt = currentJob?.started_at || workerHealth.current_job_started_at || null;
-      const currentUserKey = currentJob?.requested_by || "";
-      const currentProjectId = currentJob?.project_id ? String(currentJob.project_id) : "";
-      const currentJobLabel = currentJobId
-        ? `${escapeHtml(currentJob ? jobDisplayId(currentJob) : shortText(currentJobId, 10))}${currentJob ? ` (${escapeHtml(shortText(currentJobKind, 18))})` : ""}`
-        : "";
-      const currentProjectLink = currentProjectId
-        ? ` <a href="/web/project.html?id=${encodeURIComponent(currentProjectId)}" title="Open the related project">Project</a>`
-        : "";
-      const active = workerIsActive(workerHealth);
-      tr.innerHTML = `
-        <td>${workerId}</td>
-        <td title="Worker CPU budget (host logical CPUs: ${Number(workerHealth.host_cpu_count || 0)})">${active ? `${workerHealth.cpu_allocated_cores ?? "—"} / ${workerHealth.cpu_limit_cores ?? "—"}` : "—"}</td>
-        <td title="Worker RAM limit; swap: ${workerMemoryLabel(workerHealth.swap_allocated_mb)}">${active ? `${workerMemoryLabel(workerHealth.ram_allocated_mb)} / ${workerMemoryLabel(workerHealth.ram_limit_mb)}` : "—"}</td>
-        <td title="Device-wide NVIDIA GPU memory use and utilization; reservation is the scheduler allocation for this job, not a hardware partition">${active ? workerVramLabel(workerHealth) : "—"}</td>
-        <td>${workerCpuUsageLabel(workerHealth, currentJob, targetJobs)}</td>
-        <td>${active ? (workerHealth.health || "unknown") : "inactive (stale)"}</td>
-        <td>${currentJobLabel}${currentProjectLink}</td>
-        <td>${currentUserKey ? userLabelForKey(currentUserKey) : ""}</td>
-        <td>${currentJobKind}</td>
-        <td>${currentJobStatus}</td>
-        <td>${formatTimestamp(currentJobStartedAt)}</td>
-        <td>${formatTimestamp(workerHealth.last_seen_at || workerHealth.claimed_at || null)}</td>
-        <td>${shortText(workerHealth.last_error || "", 120)}</td>
-      `;
-      els.executionTargetWorkersTableBody.appendChild(tr);
-    }
-  }
-
-  if (els.executionTargetQueuedJobsTableBody) {
-    els.executionTargetQueuedJobsTableBody.innerHTML = "";
-    const allQueued = state.jobs.filter((job) =>
-      normalizedJobStatus(job) === "queued" &&
-      (job.execution_target_id == null || String(job.execution_target_id) === String(target.id))
-    );
-    const sortedQueued = [...allQueued].sort((a, b) => {
-      const priorityDelta = Number(effectiveJobPriority(a)) - Number(effectiveJobPriority(b));
-      if (priorityDelta !== 0) return priorityDelta;
-      return new Date(a.created_at) - new Date(b.created_at);
-    });
-    for (const job of groupedQueuedJobs(sortedQueued)) {
-      const tr = document.createElement("tr");
-      tr.innerHTML = `
+function renderExecutionQueue() {
+  const targetNames = new Map(state.executionTargets.map((target) => [String(target.id), target.display_name]));
+  const queued = state.jobs.filter((job) => normalizedJobStatus(job) === "queued");
+  queued.sort((a, b) => Number(effectiveJobPriority(a)) - Number(effectiveJobPriority(b))
+    || new Date(a.created_at) - new Date(b.created_at));
+  const rows = groupedQueuedJobs(queued).map((job) => {
+    const targetName = job.execution_target_id == null ? "Unassigned"
+      : targetNames.get(String(job.execution_target_id)) || "Unknown target";
+    return `
+      <tr>
         <td>${escapeHtml(job.displayId)}</td>
         <td>${escapeHtml(job.displayKind)}</td>
-        <td>${job.requested_by ? userLabelForKey(job.requested_by) : ""}</td>
-        <td>${formatTimestamp(job.created_at)}</td>
-        <td>${effectiveJobPriority(job)}</td>
-      `;
-      els.executionTargetQueuedJobsTableBody.appendChild(tr);
-    }
-  }
+        <td>${escapeHtml(userLabelForKey(job.requested_by))}</td>
+        <td>${escapeHtml(targetName)}</td>
+        <td>${escapeHtml(formatTimestamp(job.created_at))}</td>
+        <td>${escapeHtml(effectiveJobPriority(job))}</td>
+      </tr>`;
+  });
+  els.executionTargetQueuedJobsTableBody.innerHTML = rows.join("")
+    || '<tr><td class="execution-empty" colspan="6">No queued jobs.</td></tr>';
+}
 
-  if (els.executionTargetJobMixTableBody) {
-    els.executionTargetJobMixTableBody.innerHTML = "";
-    const grouped = new Map();
-    for (const job of targetJobs) {
-      const kind = jobKindGroupLabel(job);
-      if (!grouped.has(kind)) {
-        grouped.set(kind, {
-          kind,
-          running: 0,
-          queued: 0,
-          cancelling: 0,
-          done: 0,
-          failed: 0,
-          lastUpdated: null,
-        });
-      }
-      const entry = grouped.get(kind);
-      const status = normalizedJobStatus(job);
-      if (status === "running") entry.running += 1;
-      if (status === "queued") entry.queued += 1;
-      if (status === "cancelling") entry.cancelling += 1;
-      if (status === "done") entry.done += 1;
-      if (status === "failed") entry.failed += 1;
-      const updatedAt = latestTimestampValue(job.heartbeat_at, job.updated_at, job.started_at, job.created_at);
-      if (!entry.lastUpdated || latestTimestampValue(updatedAt, entry.lastUpdated) === updatedAt) {
-        entry.lastUpdated = updatedAt;
-      }
+function renderExecutionJobMix() {
+  const grouped = new Map();
+  const statuses = ["running", "queued", "cancelling", "done", "failed"];
+  const rows = executionTargetJobMix ?? state.jobs.map((job) => ({
+    job_kind: jobKindGroupLabel(job),
+    [normalizedJobStatus(job)]: 1,
+    last_updated_at: latestTimestampValue(job.heartbeat_at, job.updated_at, job.started_at, job.created_at),
+  }));
+  for (const row of rows) {
+    const kind = jobKindGroupLabel(row.job_kind || "generic");
+    if (!grouped.has(kind)) {
+      grouped.set(kind, { kind, running: 0, queued: 0, cancelling: 0, done: 0, failed: 0, lastUpdated: null });
     }
-    if (executionTargetJobMix) {
-      grouped.clear();
-      for (const item of executionTargetJobMix.filter((row) => String(row.execution_target_id || "") === String(target.id))) {
-        const kind = jobKindGroupLabel(item.job_kind);
-        grouped.set(kind, { kind, running: item.running, queued: item.queued,
-          cancelling: item.cancelling, done: item.done, failed: item.failed,
-          lastUpdated: item.last_updated_at });
-      }
-    }
-    for (const { workerHealth } of workerEntries) {
-      const kind = jobKindGroupLabel(workerHealth.current_job_kind || "");
-      if (!kind) {
-        continue;
-      }
-      if (!grouped.has(kind)) {
-        grouped.set(kind, {
-          kind,
-          running: 0,
-          queued: 0,
-          cancelling: 0,
-          done: 0,
-          failed: 0,
-          lastUpdated: null,
-        });
-      }
-      const entry = grouped.get(kind);
-      const lastSeenAt = latestTimestampValue(workerHealth.last_seen_at, workerHealth.claimed_at);
-      if (!entry.lastUpdated || latestTimestampValue(lastSeenAt, entry.lastUpdated) === lastSeenAt) {
-        entry.lastUpdated = lastSeenAt;
-      }
-    }
-    const rows = [...grouped.values()].sort((a, b) => a.kind.localeCompare(b.kind));
-    for (const row of rows) {
-      const tr = document.createElement("tr");
-      tr.innerHTML = `
-        <td>${row.kind}</td>
-        <td>${row.running}</td>
-        <td>${row.queued}</td>
-        <td>${row.cancelling}</td>
-        <td>${row.done}</td>
-        <td>${row.failed}</td>
-        <td>${formatTimestamp(row.lastUpdated)}</td>
-      `;
-      els.executionTargetJobMixTableBody.appendChild(tr);
-    }
+    const group = grouped.get(kind);
+    for (const status of statuses) group[status] += Number(row[status] || 0);
+    group.lastUpdated = latestTimestampValue(group.lastUpdated, row.last_updated_at);
   }
+  els.executionTargetJobMixTableBody.innerHTML = [...grouped.values()]
+    .sort((a, b) => a.kind.localeCompare(b.kind))
+    .map((row) => `
+      <tr>
+        <th scope="row">${escapeHtml(row.kind)}</th>
+        ${statuses.map((status) => `<td>${row[status]}</td>`).join("")}
+        <td>${escapeHtml(formatTimestamp(row.lastUpdated))}</td>
+      </tr>`)
+    .join("") || '<tr><td class="execution-empty" colspan="7">No job activity.</td></tr>';
 }
 
 function deploymentAwarenessSnapshot() {
@@ -3798,27 +3849,24 @@ function refreshExecutionTargets() {
 }
 
 async function refreshExecutionTargetsNow() {
-  if (!els.executionTargetsTableBody && !els.pipelineRunTargetSelect && !pageFlags.hasPipelineRunsView) {
+  const monitoring = pageFlags.hasExecutionTargetsView;
+  const settings = pageFlags.hasExecutionSettingsView && isAdmin();
+  if (!monitoring && !settings && !els.pipelineRunTargetSelect && !pageFlags.hasPipelineRunsView) {
     return;
   }
   const selectedId = state.selectedExecutionTarget?.id || null;
   const editingId = state.editingExecutionTarget?.id || null;
-  const requests = [apiGet("/execution-targets")];
-  let includesPrioritySettings = false;
-  if (pageFlags.hasExecutionTargetsView) {
-    requests.push(apiGet("/jobs/activity"));
-    if (state.jobPrioritySettings === null) {
-      requests.push(apiGet("/jobs/settings/priorities"));
-      includesPrioritySettings = true;
-    }
+  const [targets, activity, prioritySettings] = await Promise.all([
+    apiGet("/execution-targets"),
+    monitoring ? apiGet("/jobs/activity") : null,
+    (monitoring || settings) && state.jobPrioritySettings === null
+      ? apiGet("/jobs/settings/priorities") : state.jobPrioritySettings,
+  ]);
+  if (activity) {
+    state.jobs = activity.jobs;
+    executionTargetJobMix = activity.job_mix ?? null;
   }
-  const results = await Promise.all(requests);
-  const targets = results[0];
-  const jobs = results[1]?.jobs ?? state.jobs;
-  if (results[1]?.job_mix) executionTargetJobMix = results[1].job_mix;
-  const prioritySettings = includesPrioritySettings ? results[2] : state.jobPrioritySettings;
   state.executionTargets = targets;
-  state.jobs = jobs;
   state.jobPrioritySettings = prioritySettings;
   state.selectedExecutionTarget = selectedId
     ? state.executionTargets.find((item) => String(item.id) === String(selectedId)) || null
@@ -3826,7 +3874,15 @@ async function refreshExecutionTargetsNow() {
   state.editingExecutionTarget = editingId
     ? state.executionTargets.find((item) => String(item.id) === String(editingId)) || null
     : null;
-  renderExecutionTargets();
+  const requestedTarget = settings && targets.find((item) => String(item.id) === requestedExecutionTarget);
+  if (settings) requestedExecutionTarget = null;
+  if (requestedTarget) {
+    loadExecutionTargetIntoForm(requestedTarget);
+  } else {
+    renderExecutionTargets();
+  }
+  renderInvitationCapacity();
+  void refreshWorkerInvitation();
   if (!state.jobPrioritySettingsDirty) {
     renderJobPrioritySettings();
   }
@@ -3998,6 +4054,7 @@ function promptBooleanField(label, currentValue) {
 }
 
 function resetExecutionTargetForm() {
+  state.selectedExecutionTarget = null;
   state.editingExecutionTarget = null;
   if (els.executionTargetName) els.executionTargetName.value = "";
   if (els.executionTargetKey) els.executionTargetKey.value = "";
@@ -4015,14 +4072,11 @@ function resetExecutionTargetForm() {
 }
 
 function cancelExecutionTargetEdit() {
-  state.editingExecutionTarget = null;
   if (state.selectedExecutionTarget) {
-    fillExecutionTargetForm(state.selectedExecutionTarget);
+    loadExecutionTargetIntoForm(state.selectedExecutionTarget);
   } else {
     resetExecutionTargetForm();
-    return;
   }
-  renderExecutionTargets();
 }
 
 function fillExecutionTargetForm(target) {
@@ -6698,7 +6752,8 @@ async function refreshDashboard() {
   if (pageFlags.hasPipelinesView) {
     refreshTasks.push(refreshPipelines());
   }
-  if (pageFlags.hasExecutionTargetsView || els.pipelineRunTargetSelect || pageFlags.hasPipelineRunsView) {
+  if (pageFlags.hasExecutionTargetsView || pageFlags.hasExecutionSettingsView
+      || els.pipelineRunTargetSelect || pageFlags.hasPipelineRunsView) {
     refreshTasks.push(refreshExecutionTargets());
   }
   if (pageFlags.hasPipelineRunsView) {
@@ -10040,7 +10095,7 @@ async function pollDashboard() {
     if (pageFlags.hasMiscStorageView) {
       pollTasks.push(refreshMiscStorageItems());
     }
-    if (pageFlags.hasExecutionTargetsView) {
+    if (pageFlags.hasExecutionTargetsView || (pageFlags.hasExecutionSettingsView && isAdmin())) {
       pollTasks.push(refreshExecutionTargets());
     }
     if (pageFlags.hasRawPreviewQualityView && isAdmin()) {
@@ -10427,6 +10482,11 @@ if (els.submitPipelineRunButton) els.submitPipelineRunButton.addEventListener("c
   window.alert(String(error));
 }));
 if (els.refreshExecutionTargetsButton) els.refreshExecutionTargetsButton.addEventListener("click", () => refreshExecutionTargets().catch((error) => setStatus(String(error))));
+els.executionTargetSelect?.addEventListener("change", () => {
+  const target = state.executionTargets.find((item) => String(item.id) === els.executionTargetSelect.value);
+  if (target) loadExecutionTargetIntoForm(target);
+  else resetExecutionTargetForm();
+});
 if (els.newExecutionTargetButton) els.newExecutionTargetButton.addEventListener("click", () => resetExecutionTargetForm());
 if (els.cancelExecutionTargetEditButton) els.cancelExecutionTargetEditButton.addEventListener("click", () => cancelExecutionTargetEdit());
 if (els.openExecutionTargetConfigButton) els.openExecutionTargetConfigButton.addEventListener("click", () => {

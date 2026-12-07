@@ -1,0 +1,228 @@
+<!DOCTYPE html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Detecdiv server - Execution Settings</title>
+    <link rel="stylesheet" href="/web/styles.css?v=execution-dashboard1" />
+  </head>
+  <body data-page="admin-execution-settings">
+    <div class="page-shell">
+      <section id="login-panel" class="panel login-panel hidden">
+        <div class="panel-header">
+          <div>
+            <h2>Login</h2>
+            <p class="muted">Open a hub session with a user key and password.</p>
+          </div>
+        </div>
+        <div class="toolbar">
+          <label class="field compact">
+            <span>User key</span>
+            <input id="login-user-key" type="text" placeholder="admin" />
+          </label>
+          <label class="field compact">
+            <span>Password</span>
+            <input id="login-password" type="password" placeholder="password" />
+          </label>
+          <button id="login-button" class="primary">Login</button>
+        </div>
+      </section>
+
+      <header class="hero">
+        <div>
+          <div class="eyebrow">DetecDiv Hub</div>
+          <h1>Execution Settings</h1>
+        </div>
+        <div class="hero-actions">
+          <nav class="hero-nav">
+            <a class="nav-link" href="/web/index.html">Project Catalog</a>
+            <a class="nav-link" href="/web/raw-datasets.html">Raw datasets Catalog</a>
+            <a class="nav-link" href="/web/raw-ops.html">Raw datasets Ops</a>
+            <a class="nav-link" href="/web/indexing.html">Projects Ops</a>
+            <a class="nav-link admin-nav-link active hidden" href="/web/admin.html">Admin</a>
+          </nav>
+          <div class="session-box">
+            <div id="session-label" class="muted">Not logged in.</div>
+            <button id="logout-button">Logout</button>
+          </div>
+        </div>
+      </header>
+
+      <section id="admin-denied-panel" class="panel hidden">
+        <div class="panel-header">
+          <div>
+            <h2>Access denied</h2>
+            <p class="muted">Administrator access is required.</p>
+          </div>
+        </div>
+      </section>
+
+      <main id="admin-content" class="admin-content execution-dashboard hidden">
+        <nav class="action-stack" aria-label="Execution settings">
+          <a class="button-link" href="/web/admin-execution-targets.html">Targets &amp; Queue</a>
+          <a class="button-link" href="#target-settings">Target Settings</a>
+          <a class="button-link" href="#job-priorities">Job Priorities</a>
+        </nav>
+        <section class="panel execution-panel hidden" id="execution-worker-onboarding">
+          <details id="worker-invitation">
+            <summary>Connect a remote worker</summary>
+            <form id="worker-invitation-form" class="toolbar">
+              <label class="field compact">
+                <span>Worker name</span>
+                <input name="target" pattern="[a-z][a-z0-9\-]{0,62}" placeholder="lab-compute-02" required />
+              </label>
+              <label class="field compact">
+                <span>Python worker RAM limit in GiB (optional)</span>
+                <input name="memory" type="number" min="1" max="512" />
+              </label>
+              <button type="submit">Generate connection code</button>
+            </form>
+            <p id="worker-invitation-capacity" class="muted"></p>
+            <div id="worker-invitation-result" class="hidden">
+              <p>On the compute machine, open Worker Setup and enter this address and code. The code expires after 15 minutes and can be used once.</p>
+              <label class="field compact"><span>Hub address</span><input id="worker-invitation-url" readonly /></label>
+              <label class="field compact"><span>Connection code</span><input id="worker-invitation-code" readonly autocomplete="off" /></label>
+            </div>
+            <p id="worker-invitation-feedback" class="muted" role="status"></p>
+          </details>
+        </section>
+        <section id="target-settings" class="panel execution-panel">
+          <div class="subpanel-header">
+            <div>
+              <h2>Target Settings</h2>
+              <p id="execution-target-editor-mode" class="muted">New target</p>
+            </div>
+          </div>
+          <div class="toolbar">
+            <label class="field compact">
+              <span>Execution target</span>
+              <select id="execution-target-select"></select>
+            </label>
+            <button id="new-execution-target-button">New target</button>
+            <button id="refresh-execution-targets-button">Refresh targets</button>
+          </div>
+          <div class="toolbar">
+            <label class="field compact">
+              <span>Name</span>
+              <input id="execution-target-name" type="text" placeholder="Central GPU Server" />
+            </label>
+            <label class="field compact">
+              <span>Key</span>
+              <input id="execution-target-key" type="text" placeholder="server_gpu" />
+            </label>
+            <label class="field compact">
+              <span>Kind</span>
+              <input id="execution-target-kind" type="text" value="server_gpu" />
+            </label>
+            <label class="field compact">
+              <span>Host</span>
+              <input id="execution-target-host" type="text" placeholder="detecdiv-server" />
+            </label>
+            <label class="field compact">
+              <span>Status</span>
+              <input id="execution-target-status" type="text" value="online" />
+            </label>
+          </div>
+          <div class="toolbar">
+            <label class="field compact">
+              <span>MATLAB</span>
+              <select id="execution-target-supports-matlab">
+                <option value="true">yes</option>
+                <option value="false">no</option>
+              </select>
+            </label>
+            <label class="field compact">
+              <span>Python</span>
+              <select id="execution-target-supports-python">
+                <option value="true">yes</option>
+                <option value="false">no</option>
+              </select>
+            </label>
+            <label class="field compact">
+              <span>GPU</span>
+              <select id="execution-target-supports-gpu">
+                <option value="false">no</option>
+                <option value="true">yes</option>
+              </select>
+            </label>
+            <label class="field compact">
+              <span>Max concurrent jobs</span>
+              <input id="execution-target-max-concurrent-jobs" type="number" min="1" step="1" value="1" />
+            </label>
+            <label class="field compact">
+              <span>MATLAB max threads</span>
+              <input id="execution-target-matlab-max-threads" type="number" min="1" step="1" placeholder="18" />
+            </label>
+            <label class="field compact">
+              <span id="execution-target-worker-instances-label">Worker baseline (automatic growth)</span>
+              <input id="execution-target-worker-instances" type="number" min="1" step="1" value="1" />
+              <small id="execution-target-scale-status" class="muted" role="status"></small>
+            </label>
+            <label class="field compact checkbox-field">
+              <span>Drain new jobs</span>
+              <input id="execution-target-drain-new-jobs" type="checkbox" />
+            </label>
+          </div>
+          <div class="toolbar">
+            <button id="save-execution-target-button" class="primary">Save settings</button>
+            <button id="apply-worker-instances-button">Apply workers</button>
+            <button id="apply-execution-target-drain-button">Apply drain</button>
+            <button id="cancel-execution-target-edit-button">Reset changes</button>
+            <button id="open-execution-target-config-button">Open config</button>
+          </div>
+        </section>
+        <section id="job-priorities" class="panel execution-panel">
+          <div class="subpanel-header">
+            <div>
+              <h2>Job Priorities</h2>
+              <p class="muted">Lower priority values run first. Resource changes apply to new job claims.</p>
+            </div>
+            <div class="action-stack">
+              <button id="refresh-job-priorities-button">Refresh priorities</button>
+              <button id="save-job-priorities-button" class="primary">Save priorities</button>
+            </div>
+          </div>
+          <div id="job-resource-capacities" class="toolbar">
+            <label class="field compact">
+              <span>CPU capacity per target (max 36)</span>
+              <input id="job-resource-cpu-capacity" type="number" min="1" max="36" step="1" />
+            </label>
+            <label class="field compact">
+              <span>GPU VRAM per target (MB; 0 = exclusive)</span>
+              <input id="job-resource-gpu-vram-capacity" type="number" min="0" max="262144" step="256" />
+            </label>
+            <label class="field compact">
+              <span>Disk I/O per target (relative units)</span>
+              <input id="job-resource-disk-capacity" type="number" min="1" max="36" step="1" />
+            </label>
+          </div>
+          <div class="table-wrap jobs-table-wrap">
+            <table id="job-priority-settings-table">
+              <thead>
+                <tr>
+                  <th>Job type</th>
+                  <th>Key</th>
+                  <th>Priority</th>
+                  <th>Default priority</th>
+                  <th>CPU cores</th>
+                  <th>RAM MB</th>
+                  <th>GPU allowed</th>
+                  <th>GPU VRAM MB (0 = exclusive)</th>
+                  <th>Disk I/O units</th>
+                </tr>
+              </thead>
+              <tbody></tbody>
+            </table>
+          </div>
+          <div id="job-priority-settings-summary" class="muted">Priority settings not loaded yet.</div>
+        </section>
+      </main>
+
+      <footer class="footer">
+        <div id="status-line">Ready.</div>
+      </footer>
+    </div>
+
+    <script src="/web/app.js?v=execution-dashboard1" defer></script>
+  </body>
+</html>

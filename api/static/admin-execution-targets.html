@@ -4,7 +4,7 @@
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
     <title>Detecdiv server - Execution Targets</title>
-    <link rel="stylesheet" href="/web/styles.css?v=20260806-disk-warning1" />
+    <link rel="stylesheet" href="/web/styles.css?v=execution-dashboard1" />
   </head>
   <body data-page="admin-execution-targets">
     <div class="page-shell">
@@ -32,7 +32,6 @@
         <div>
           <div class="eyebrow">DetecDiv Hub</div>
           <h1>Execution Targets</h1>
-          <p class="hero-copy">Inspect the job queue, run destinations, and worker activity.</p>
         </div>
         <div class="hero-actions">
           <nav class="hero-nav">
@@ -58,228 +57,69 @@
         </div>
       </section>
 
-      <main id="admin-content" class="admin-content hidden">
-        <section class="panel">
-          <div class="panel-header">
-            <div>
-              <h2>Execution Targets</h2>
-              <p class="muted">Inspect available local, CPU, and GPU run destinations. Active workers are the control surface; concurrency is a guardrail.</p>
-            </div>
+      <main id="admin-content" class="admin-content execution-dashboard hidden">
+        <section aria-labelledby="execution-machines-heading">
+          <div class="execution-section-header">
+            <h2 id="execution-machines-heading">Machines</h2>
             <div class="action-stack">
-              <button id="refresh-execution-targets-button">Refresh targets</button>
-              <button id="new-execution-target-button">New target</button>
-              <button id="cancel-execution-target-edit-button">Cancel edit</button>
-              <button id="open-execution-target-config-button">Open config</button>
-              <button id="apply-worker-instances-button">Apply workers</button>
-              <button id="apply-execution-target-drain-button">Apply drain</button>
-              <button id="save-execution-target-button" class="primary">Save settings</button>
+              <button id="refresh-execution-targets-button">Refresh</button>
+              <a class="button-link hidden" data-execution-admin href="/web/admin-execution-settings.html#target-settings">Target settings</a>
             </div>
           </div>
-          <div id="execution-target-readonly-notice" class="inline-feedback hidden">
-            Read-only view. Queue purge, worker settings, and drain controls require an admin account.
+          <div id="execution-target-cards" class="execution-machine-list"></div>
+        </section>
+
+        <section class="panel execution-panel" aria-labelledby="execution-queue-heading">
+          <div class="panel-header">
+            <h2 id="execution-queue-heading">Job Queue</h2>
+            <div class="toolbar execution-queue-actions hidden" data-execution-admin>
+              <select id="purge-queued-jobs-kind" aria-label="Job kind to purge">
+                <option value="">All job kinds</option>
+                <option value="raw_preview_video">Raw preview video</option>
+                <option value="archive_raw_dataset">Archive raw dataset</option>
+                <option value="restore_raw_dataset">Restore raw dataset</option>
+                <option value="project_indexing">Project indexing</option>
+              </select>
+              <button id="purge-queued-jobs-button" class="danger">Purge queue</button>
+            </div>
           </div>
-          <div id="execution-target-health-warning" class="inline-feedback hidden"></div>
-          <div class="table-wrap jobs-table-wrap">
-            <table id="execution-targets-table">
+          <div class="table-wrap">
+            <table id="execution-target-queued-jobs-table" aria-labelledby="execution-queue-heading">
               <thead>
                 <tr>
-                  <th>Name</th>
-                  <th>Kind</th>
-                  <th>Host</th>
-                  <th>MATLAB</th>
-                  <th>Python</th>
-                  <th>GPU</th>
-                  <th>Concurrency</th>
-                  <th>Workers</th>
-                  <th>Host CPUs</th>
-                  <th>MATLAB Threads</th>
-                  <th>Status</th>
-                  <th>Health</th>
-                  <th>Last Seen</th>
+                  <th scope="col">Job</th>
+                  <th scope="col">Kind</th>
+                  <th scope="col">User</th>
+                  <th scope="col">Target</th>
+                  <th scope="col">Queued at</th>
+                  <th scope="col">Priority</th>
                 </tr>
               </thead>
               <tbody></tbody>
             </table>
           </div>
-          <p class="muted">Single click loads a target into the editor and live status panels. Concurrency limits slots on a target; you still need the same number of running <code>detecdiv-worker</code> instances to use all slots.</p>
-          <div id="execution-target-worker-summary" class="muted">Select a target to inspect worker activity.</div>
-          <div class="table-wrap jobs-table-wrap">
-            <table id="execution-target-workers-table">
+        </section>
+
+        <section class="panel execution-panel" aria-labelledby="execution-job-types-heading">
+          <div class="panel-header">
+            <h2 id="execution-job-types-heading">Activity by Job Kind</h2>
+          </div>
+          <div class="table-wrap">
+            <table id="execution-target-job-mix-table" aria-labelledby="execution-job-types-heading">
               <thead>
                 <tr>
-                  <th>Worker</th>
-                  <th>CPU job / limit</th>
-                  <th>RAM job / limit</th>
-                  <th>GPU used / reserved</th>
-                  <th>CPU used (cores)</th>
-                  <th>Health</th>
-                  <th>Current Job</th>
-                  <th>Current User</th>
-                  <th>Job Kind</th>
-                  <th>Status</th>
-                  <th>Started</th>
-                  <th>Last Seen</th>
-                  <th>Last Error</th>
+                  <th scope="col">Job kind</th>
+                  <th scope="col">Running</th>
+                  <th scope="col">Queued</th>
+                  <th scope="col">Cancelling</th>
+                  <th scope="col">Done</th>
+                  <th scope="col">Failed</th>
+                  <th scope="col">Last updated</th>
                 </tr>
               </thead>
               <tbody></tbody>
             </table>
           </div>
-          <div class="toolbar">
-            <button id="purge-queued-jobs-button" class="danger">Purge queue</button>
-            <select id="purge-queued-jobs-kind">
-              <option value="">All job kinds</option>
-              <option value="raw_preview_video">raw preview video</option>
-              <option value="archive_raw_dataset">archive raw dataset</option>
-              <option value="restore_raw_dataset">restore raw dataset</option>
-              <option value="project_indexing">project indexing</option>
-            </select>
-          </div>
-          <div class="table-wrap jobs-table-wrap">
-            <table id="execution-target-queued-jobs-table">
-              <thead>
-                <tr>
-                  <th>Job</th>
-                  <th>Kind</th>
-                  <th>User</th>
-                  <th>Queued At</th>
-                  <th>Priority</th>
-                </tr>
-              </thead>
-              <tbody></tbody>
-            </table>
-          </div>
-          <div class="table-wrap jobs-table-wrap">
-            <table id="execution-target-job-mix-table">
-              <thead>
-                <tr>
-                  <th>Job Kind</th>
-                  <th>Running</th>
-                  <th>Queued</th>
-                  <th>Cancelling</th>
-                  <th>Done</th>
-                  <th>Failed</th>
-                  <th>Last Updated</th>
-                </tr>
-              </thead>
-              <tbody></tbody>
-            </table>
-          </div>
-          <section class="subpanel">
-            <div class="subpanel-header">
-              <div>
-                <h3>Job Priorities</h3>
-                <p class="muted">Lower values run first. Saved profiles govern the next job claims; running jobs keep their allocation. CPU capacity is capped at 36 cores per target.</p>
-              </div>
-              <div class="action-stack">
-                <button id="refresh-job-priorities-button">Refresh priorities</button>
-                <button id="save-job-priorities-button" class="primary">Save priorities</button>
-              </div>
-            </div>
-            <div id="job-resource-capacities" class="toolbar">
-              <label class="field compact">
-                <span>CPU capacity per target (max 36)</span>
-                <input id="job-resource-cpu-capacity" type="number" min="1" max="36" step="1" />
-              </label>
-              <label class="field compact">
-                <span>GPU VRAM per target (MB; 0 = exclusive)</span>
-                <input id="job-resource-gpu-vram-capacity" type="number" min="0" max="262144" step="256" />
-              </label>
-              <label class="field compact">
-                <span>Disk I/O per target (relative units)</span>
-                <input id="job-resource-disk-capacity" type="number" min="1" max="36" step="1" />
-              </label>
-              <span class="muted">Disk units are scheduling weights, not MB/s. Start at 8 and calibrate from storage measurements.</span>
-            </div>
-            <div class="table-wrap jobs-table-wrap">
-              <table id="job-priority-settings-table">
-                <thead>
-                  <tr>
-                    <th>Job type</th>
-                    <th>Key</th>
-                    <th>Priority</th>
-                    <th>Default priority</th>
-                    <th>CPU cores</th>
-                    <th>RAM MB</th>
-                    <th>GPU allowed</th>
-                    <th>GPU VRAM MB (0 = exclusive)</th>
-                    <th>Disk I/O units</th>
-                  </tr>
-                </thead>
-                <tbody></tbody>
-              </table>
-            </div>
-            <div id="job-priority-settings-summary" class="muted">Priority settings not loaded yet.</div>
-          </section>
-          <section class="subpanel">
-            <div class="subpanel-header">
-              <div>
-                <h3>Target Settings</h3>
-                <p id="execution-target-editor-mode" class="muted">Create mode.</p>
-              </div>
-            </div>
-            <div class="toolbar">
-              <label class="field compact">
-                <span>Name</span>
-                <input id="execution-target-name" type="text" placeholder="Central GPU Server" />
-              </label>
-              <label class="field compact">
-                <span>Key</span>
-                <input id="execution-target-key" type="text" placeholder="server_gpu" />
-              </label>
-              <label class="field compact">
-                <span>Kind</span>
-                <input id="execution-target-kind" type="text" placeholder="server_gpu" />
-              </label>
-              <label class="field compact">
-                <span>Host</span>
-                <input id="execution-target-host" type="text" placeholder="detecdiv-server" />
-              </label>
-              <label class="field compact">
-                <span>Status</span>
-                <input id="execution-target-status" type="text" placeholder="online" />
-              </label>
-            </div>
-            <div class="toolbar">
-              <label class="field compact">
-                <span>MATLAB</span>
-                <select id="execution-target-supports-matlab">
-                  <option value="true">yes</option>
-                  <option value="false">no</option>
-                </select>
-              </label>
-              <label class="field compact">
-                <span>Python</span>
-                <select id="execution-target-supports-python">
-                  <option value="true">yes</option>
-                  <option value="false">no</option>
-                </select>
-              </label>
-              <label class="field compact">
-                <span>GPU</span>
-                <select id="execution-target-supports-gpu">
-                  <option value="false">no</option>
-                  <option value="true">yes</option>
-                </select>
-              </label>
-              <label class="field compact">
-                <span>Max concurrent jobs</span>
-                <input id="execution-target-max-concurrent-jobs" type="number" min="1" step="1" placeholder="1" />
-              </label>
-              <label class="field compact">
-                <span>MATLAB max threads</span>
-                <input id="execution-target-matlab-max-threads" type="number" min="1" step="1" placeholder="18" />
-              </label>
-              <label class="field compact">
-                <span>Worker baseline (automatic growth)</span>
-                <input id="execution-target-worker-instances" type="number" min="1" step="1" placeholder="6" />
-              </label>
-              <label class="field compact checkbox-field">
-                <span>Drain new jobs</span>
-                <input id="execution-target-drain-new-jobs" type="checkbox" />
-              </label>
-            </div>
-          </section>
         </section>
       </main>
 
@@ -288,7 +128,7 @@
       </footer>
     </div>
 
-    <script src="/web/app.js?v=20260926-cpu1" defer></script>
+    <script src="/web/app.js?v=execution-dashboard1" defer></script>
   </body>
 </html>
 
