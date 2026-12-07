@@ -51,12 +51,17 @@ def execute_python_pipeline(session, *, job):
     folder.mkdir(mode=0o700, exist_ok=True)
     if folder.resolve().parent != workspace or folder.is_symlink():
         raise ValueError("The Python job workspace is invalid.")
+    weights = Path(settings.python_pipeline_weights)
+    if settings.python_pipeline_active_weights:
+        active_weights = Path(settings.python_pipeline_active_weights).resolve()
+        if active_weights.is_file():
+            weights = active_weights
     run_file = folder / "request.json"
     run_file.write_text(json.dumps({
         "pipeline": json.loads(document), "project": str(manifest),
         "data_root": str(root), "targets": request["python_targets"],
         "frames": (request.get("selection") or {}).get("frames") or [],
-        "device": device, "weights": settings.python_pipeline_weights,
+        "device": device, "weights": str(weights.resolve()),
         "name": str(request.get("description") or "Python pipeline"),
     }), encoding="utf-8")
     stdout, stderr = folder / "stdout.log", folder / "stderr.log"
@@ -84,7 +89,7 @@ def execute_python_pipeline(session, *, job):
             heartbeat_interval_sec=10.0, progress_callback=None,
         )
         if completed.returncode:
-            raise RuntimeError(f"Python pipeline failed (exit {completed.returncode}) · {completed.stderr.strip()[-1800:]}")
+            raise RuntimeError(f"Python pipeline failed (exit {completed.returncode}) Ã‚Â· {completed.stderr.strip()[-1800:]}")
         result = json.loads((folder / "result.json").read_text(encoding="utf-8"))
         if result.get("status") != "completed":
             raise RuntimeError("The Python runtime did not report a completed run.")

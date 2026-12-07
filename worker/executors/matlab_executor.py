@@ -14,10 +14,11 @@ class MatlabCommandForcedStop(RuntimeError):
 def build_matlab_batch_command(
     repo_root: str, entrypoint: str, *, matlab_command: str = "matlab"
 ) -> list[str]:
+    escaped_root = Path(repo_root).as_posix().replace("'", "''")
     command = [
         matlab_command,
         "-batch",
-        f"cd('{Path(repo_root).as_posix()}'); {entrypoint}",
+        f"cd('{escaped_root}'); {entrypoint}",
     ]
     return command
 

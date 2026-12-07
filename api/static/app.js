@@ -505,6 +505,7 @@ const isExecutionSettingsPage = pageKind === "admin-execution-settings";
 const isAdminPage = (pageKind === "admin" || pageKind.startsWith("admin-")) && !isExecutionTargetsPage;
 let requestedExecutionTarget = isExecutionSettingsPage
   ? new URLSearchParams(location.search).get("target") : null;
+let executionTargetSavePending = false;
 
 const pageFlags = {
   hasDashboardView: pageKind === "dashboard",
@@ -575,6 +576,9 @@ function getSidebarActiveRoute() {
   }
   if (pageKind === "assistant") {
     return "assistant";
+  }
+  if (pageKind === "run-support") {
+    return new URLSearchParams(location.search).get("view") === "admin" ? "admin-bug-reports" : pageKind;
   }
   if (pageKind === "indexing") {
     return "projects-settings";
@@ -712,6 +716,7 @@ function initializeAppLayout() {
         label: "Execution",
         items: [
           { label: "Targets & Queue", href: "/web/admin-execution-targets.html", route: "admin-execution-targets" },
+          { label: "Run Support", href: "/web/run-support.html", route: "run-support" },
         ],
       },
       {
@@ -772,6 +777,7 @@ function initializeAppLayout() {
     const adminItems = [
       { label: "General", href: "/web/admin.html", route: "admin-general" },
       { label: "Execution Settings", href: "/web/admin-execution-settings.html", route: "admin-execution-settings", adminOnly: true },
+      { label: "Bug Reports", href: "/web/run-support.html?view=admin", route: "admin-bug-reports", adminOnly: true },
       { label: "Raw Preview Quality", href: "/web/admin-raw-preview-quality.html", route: "admin-raw-preview-quality" },
       { label: "User Accounts", href: "/web/admin-users.html", route: "admin-users" },
       { label: "Sessions", href: "/web/admin-sessions.html", route: "admin-sessions" },
@@ -1565,8 +1571,12 @@ function updateSessionUi() {
       });
       els.logoutButton?.parentElement?.insertBefore(els.changePasswordButton, els.logoutButton);
     }
-    els.changePasswordButton.classList.remove("hidden");
-    els.changePasswordButton.disabled = false;
+    if (els.changePasswordButton) {
+      els.changePasswordButton.textContent = state.currentUser.initial_password_change_required
+        ? "Change initial password" : "Change password";
+      els.changePasswordButton.classList.remove("hidden");
+      els.changePasswordButton.disabled = false;
+    }
   } else if (els.changePasswordButton) {
     els.changePasswordButton.classList.add("hidden");
     els.changePasswordButton.disabled = true;
@@ -1595,6 +1605,7 @@ function updateSessionUi() {
     els.adminContent.classList.toggle("hidden", !authenticated);
   }
   updateExecutionTargetAccessControls();
+  window.dispatchEvent(new Event("detecdiv-session"));
 }
 
 function updateExecutionTargetAccessControls() {
@@ -1636,6 +1647,10 @@ function updateExecutionTargetAccessControls() {
       control.title = readOnly ? "Admin access required" : "";
     }
   }
+  if (els.saveExecutionTargetButton) {
+    els.saveExecutionTargetButton.disabled = readOnly || executionTargetSavePending;
+    els.saveExecutionTargetButton.textContent = executionTargetSavePending ? "Saving…" : "Save settings";
+  }
   for (const input of document.querySelectorAll("[data-job-priority-kind]")) {
     input.disabled = readOnly;
     input.title = readOnly ? "Admin access required" : "";
@@ -1644,12 +1659,10 @@ function updateExecutionTargetAccessControls() {
     input.disabled = readOnly;
     input.title = readOnly ? "Admin access required" : "";
   }
+  renderWorkerCountSettings(state.editingExecutionTarget, readOnly);
   if (!readOnly) {
     if (els.cancelExecutionTargetEditButton) {
       els.cancelExecutionTargetEditButton.disabled = !state.editingExecutionTarget;
-    }
-    if (els.applyWorkerInstancesButton) {
-      els.applyWorkerInstancesButton.disabled = !state.selectedExecutionTarget;
     }
     if (els.applyExecutionTargetDrainButton) {
       els.applyExecutionTargetDrainButton.disabled = !state.selectedExecutionTarget;
@@ -3000,6 +3013,8 @@ function renderPipelineRunDetail(run) {
     ["Started", formatTimestamp(run.started_at)],
     ["Finished", formatTimestamp(run.finished_at)],
   ];
+  const computeRelease = run.params_json?.execution?.compute_release || run.result_json?.worker_runtime?.compute_release;
+  if (computeRelease) rows.push(["Compute release", computeRelease]);
   if (run.error_text) {
     rows.push(["Error", shortText(run.error_text, 700)]);
   }
@@ -3023,6 +3038,7 @@ function renderPipelineRunDetail(run) {
     `).join("")}
     <div class="toolbar">
       <button type="button" id="open-pipeline-run-json-button">Open JSON</button>
+      <a class="button-link" href="/web/run-support.html?run=${encodeURIComponent(run.id)}">Diagnose this run</a>
       ${canCancel ? '<button type="button" id="cancel-selected-pipeline-run-button">Cancel run</button>' : ""}
       ${active ? `<button type="button" class="danger" id="force-stop-selected-pipeline-run-button"
         ${!forceStopSupported || run.force_stop_requested_at ? "disabled" : ""}>${run.force_stop_requested_at ? "Force stop requested…" : "Force stop"}</button>` : ""}
@@ -3030,7 +3046,7 @@ function renderPipelineRunDetail(run) {
     ${active && !forceStopSupported ? '<p class="muted">Force stop unavailable: this execution has no isolated process scope. Available for new jobs started by an updated worker.</p>' : ""}
     ${recentLines.length ? `
       <div>
-        <div class="run-detail-label">Recent MATLAB output</div>
+        <div class="run-detail-label">Recent run output</div>
         <pre class="run-progress-lines">${escapeHtml(recentLines.join("\n"))}</pre>
       </div>
     ` : ""}
@@ -3407,7 +3423,7 @@ function executionTargetWorkerEntries(target) {
 
 function executionTargetWorkerSnapshot(target) {
   const workerEntries = executionTargetWorkerEntries(target);
-  const maxConcurrentJobs = target?.metadata_json?.max_concurrent_jobs || "";
+  const maxConcurrentJobs = isHttpsWorkerTarget(target) ? 1 : target?.metadata_json?.max_concurrent_jobs || "";
   const desiredWorkers = target?.metadata_json?.worker_instances_desired
     ?? target?.metadata_json?.worker_health_summary?.registered_workers
     ?? workerEntries.length
@@ -4054,6 +4070,8 @@ function promptBooleanField(label, currentValue) {
 }
 
 function resetExecutionTargetForm() {
+  setExecutionTargetSaveFeedback("");
+  setWorkerScaleFeedback("");
   state.selectedExecutionTarget = null;
   state.editingExecutionTarget = null;
   if (els.executionTargetName) els.executionTargetName.value = "";
@@ -4079,6 +4097,65 @@ function cancelExecutionTargetEdit() {
   }
 }
 
+function isLocalComposeTarget(target) {
+  const metadata = target?.metadata_json || {};
+  return metadata.worker_manager_driver === "compose"
+    || (target?.target_key === "standalone" && metadata.worker_autoscale_enabled === false);
+}
+
+function isHttpsWorkerTarget(target) {
+  return target?.metadata_json?.worker_transport === "https";
+}
+
+function workerScaleUnavailable(target) {
+  if (!target) return "Select an execution target first.";
+  if (isHttpsWorkerTarget(target)) {
+    return "An HTTPS worker runs one job at a time. To add another worker, use Connect a remote worker and run Worker Setup on the compute machine with a separate installation folder.";
+  }
+  const metadata = target.metadata_json || {};
+  const local = isLocalComposeTarget(target);
+  const elapsed = Date.now() - Date.parse(metadata.worker_manager_seen_at || "");
+  if (!metadata.worker_manager_enabled || !(elapsed >= 0 && elapsed < 30000)) {
+    return local
+      ? "The local Compose worker manager is unavailable. Manage workers from the Hub installation on this machine."
+      : "Worker count can be applied when the compute host’s worker manager is online.";
+  }
+  return local && metadata.worker_scale_state === "applying" ? "Applying the local worker count…" : "";
+}
+
+function renderWorkerCountSettings(target, readOnly) {
+  const field = els.executionTargetWorkerInstances;
+  const label = document.querySelector("#execution-target-worker-instances-label");
+  const status = document.querySelector("#execution-target-scale-status");
+  const button = els.applyWorkerInstancesButton;
+  if (!field || !label || !status || !button) return;
+  const remote = isHttpsWorkerTarget(target);
+  const local = isLocalComposeTarget(target);
+  const metadata = target?.metadata_json || {};
+  const automatic = !local && metadata.worker_autoscale_enabled !== false;
+  const unavailable = target ? workerScaleUnavailable(target) : "";
+  label.textContent = local ? "Local workers" : automatic ? "Worker baseline (automatic growth)" : "Worker count";
+  field.placeholder = automatic ? "6" : "";
+  field.disabled = readOnly || remote;
+  document.querySelector("#execution-target-scale-field")?.classList.toggle("hidden", remote);
+  document.querySelector("#execution-target-concurrency-field")?.classList.toggle("hidden", remote);
+  button.classList.toggle("hidden", remote);
+  button.disabled = readOnly || !target || Boolean(unavailable);
+  const message = unavailable
+    || (metadata.worker_scale_state === "waiting_for_jobs" ? "Waiting for active jobs to finish." : "")
+    || (metadata.worker_scale_state === "requested" ? "Worker count requested." : "")
+    || metadata.worker_scale_last_message || "";
+  if (status.textContent !== message) status.textContent = message;
+  status.classList.toggle("hidden", !message);
+}
+
+function setWorkerScaleFeedback(message) {
+  const feedback = document.querySelector("#execution-target-scale-feedback");
+  if (!feedback) return;
+  feedback.textContent = message;
+  feedback.classList.toggle("hidden", !message);
+}
+
 function fillExecutionTargetForm(target) {
   if (!target) {
     return;
@@ -4098,10 +4175,10 @@ function fillExecutionTargetForm(target) {
     els.executionTargetMatlabMaxThreads.value = target.metadata_json?.matlab_max_threads || "";
   }
   if (els.executionTargetWorkerInstances) {
-    els.executionTargetWorkerInstances.value = target.metadata_json?.worker_instances_baseline || 6
-      || target.metadata_json?.worker_health_summary?.worker_count
-      || target.metadata_json?.worker_health?.worker_count
-      || "";
+    const metadata = target.metadata_json || {};
+    els.executionTargetWorkerInstances.value = isLocalComposeTarget(target) || metadata.worker_autoscale_enabled === false
+      ? metadata.worker_instances_desired ?? ""
+      : metadata.worker_instances_baseline || 6;
   }
   if (els.executionTargetDrainNewJobs) {
     els.executionTargetDrainNewJobs.checked = Boolean(target.metadata_json?.drain_new_jobs);
@@ -4112,6 +4189,8 @@ function loadExecutionTargetIntoForm(target) {
   if (!target) {
     return;
   }
+  setExecutionTargetSaveFeedback("");
+  setWorkerScaleFeedback("");
   state.selectedExecutionTarget = target;
   state.editingExecutionTarget = target;
   fillExecutionTargetForm(target);
@@ -4134,33 +4213,28 @@ function buildExecutionTargetPayload() {
     throw new Error("Execution target status is required.");
   }
   const metadata = {};
-  const maxConcurrentJobs = parsePositiveIntegerField(
-    els.executionTargetMaxConcurrentJobs?.value,
-    "Max concurrent jobs",
-  );
   const matlabMaxThreads = parsePositiveIntegerField(
     els.executionTargetMatlabMaxThreads?.value,
     "MATLAB max threads",
   );
-  const workerInstances = parsePositiveIntegerField(
-    els.executionTargetWorkerInstances?.value,
-    "Worker instances",
-  );
-  if (maxConcurrentJobs === null) {
-    metadata.max_concurrent_jobs = null;
-  } else {
-    metadata.max_concurrent_jobs = maxConcurrentJobs;
-  }
+  const target = state.editingExecutionTarget;
   if (matlabMaxThreads === null) {
     metadata.matlab_max_threads = null;
   } else {
     metadata.matlab_max_threads = matlabMaxThreads;
   }
-  if (workerInstances === null) {
-    delete metadata.worker_instances_baseline;
-  } else {
-    metadata.worker_instances_baseline = workerInstances;
-    metadata.worker_autoscale_enabled = true;
+  if (!isHttpsWorkerTarget(target)) {
+    metadata.max_concurrent_jobs = parsePositiveIntegerField(
+      els.executionTargetMaxConcurrentJobs?.value,
+      "Max concurrent jobs",
+    );
+    if (!isLocalComposeTarget(target) && target?.metadata_json?.worker_autoscale_enabled !== false) {
+      const workerInstances = parsePositiveIntegerField(els.executionTargetWorkerInstances?.value, "Worker instances");
+      if (workerInstances !== null) {
+        metadata.worker_instances_baseline = workerInstances;
+        metadata.worker_autoscale_enabled = true;
+      }
+    }
   }
   metadata.drain_new_jobs = Boolean(els.executionTargetDrainNewJobs?.checked);
   return {
@@ -4188,25 +4262,66 @@ function parsePositiveIntegerField(rawValue, label) {
   return parsed;
 }
 
-async function saveExecutionTarget() {
-  const payload = buildExecutionTargetPayload();
-  let saved;
-  if (state.editingExecutionTarget) {
-    saved = await apiPatch(`/execution-targets/${state.editingExecutionTarget.id}`, payload);
-    setStatus(`Updated execution target ${saved.display_name}.`);
-  } else {
-    saved = await apiPost("/execution-targets", payload);
-    setStatus(`Created execution target ${saved.display_name}.`);
+function setExecutionTargetSaveFeedback(message, tone = "") {
+  const feedback = document.querySelector("#execution-target-save-feedback");
+  if (!feedback) return;
+  feedback.classList.toggle("ok", tone === "ok");
+  feedback.classList.toggle("warn", tone === "warn");
+  feedback.classList.toggle("hidden", !message);
+  feedback.textContent = message;
+}
+
+function executionTargetErrorMessage(error) {
+  const message = error.message || String(error);
+  try {
+    const detail = JSON.parse(message)?.detail;
+    if (typeof detail === "string") return detail;
+  } catch {
+    // Client-side validation messages are plain text.
   }
-  state.selectedExecutionTarget = saved;
-  state.editingExecutionTarget = saved;
-  await refreshExecutionTargets();
+  return message;
+}
+
+async function saveExecutionTarget() {
+  if (executionTargetSavePending) return;
+  const targetId = state.editingExecutionTarget?.id;
+  executionTargetSavePending = true;
+  updateExecutionTargetAccessControls();
+  setExecutionTargetSaveFeedback("Saving settings…");
+  try {
+    const payload = buildExecutionTargetPayload();
+    const saved = targetId
+      ? await apiPatch(`/execution-targets/${targetId}`, payload)
+      : await apiPost("/execution-targets", payload);
+    const message = targetId
+      ? `Settings saved for ${saved.display_name}.`
+      : `Execution target ${saved.display_name} created.`;
+    if (state.editingExecutionTarget?.id === targetId && isAdmin()) {
+      state.selectedExecutionTarget = saved;
+      state.editingExecutionTarget = saved;
+      setExecutionTargetSaveFeedback(message, "ok");
+    }
+    setStatus(message);
+  } catch (error) {
+    const message = `Could not save settings. ${executionTargetErrorMessage(error)}`;
+    if (state.editingExecutionTarget?.id === targetId) {
+      setExecutionTargetSaveFeedback(message, "warn");
+    }
+    setStatus(message);
+    return;
+  } finally {
+    executionTargetSavePending = false;
+    updateExecutionTargetAccessControls();
+  }
+  await refreshExecutionTargets().catch((error) =>
+    setStatus(`Settings saved. Target list refresh failed. ${executionTargetErrorMessage(error)}`)
+  );
 }
 
 async function applyWorkerInstances() {
-  if (!state.selectedExecutionTarget) {
-    throw new Error("Select an execution target first.");
-  }
+  const target = state.editingExecutionTarget;
+  const unavailable = workerScaleUnavailable(target);
+  if (unavailable) throw new Error(unavailable);
   const workerInstances = parsePositiveIntegerField(
     els.executionTargetWorkerInstances?.value,
     "Worker instances",
@@ -4215,10 +4330,12 @@ async function applyWorkerInstances() {
     throw new Error("Worker instances is required.");
   }
   const response = await apiPost(
-    `/execution-targets/${state.selectedExecutionTarget.id}/worker-scale`,
+    `/execution-targets/${target.id}/worker-scale`,
     { worker_instances: workerInstances },
   );
-  setStatus(response.message || `Configured ${workerInstances} worker instance(s).`);
+  const message = response.message || `Configured ${workerInstances} worker instance(s).`;
+  if (state.editingExecutionTarget?.id === target.id) setWorkerScaleFeedback(message);
+  setStatus(message);
   await refreshExecutionTargets();
 }
 
@@ -6607,6 +6724,14 @@ async function login() {
     els.loginPassword.value = "";
   }
   updateSessionUi();
+  if (state.currentUser.initial_password_change_required) {
+    try {
+      await changeMyPassword();
+    } catch (error) {
+      setStatus(String(error));
+      return;
+    }
+  }
   if (pageKind !== "dashboard") {
     window.location.href = "/web/dashboard.html";
     return;
@@ -6671,6 +6796,146 @@ async function restoreSession() {
   setStatus("Login required.");
 }
 
+const modelPanel = document.querySelector("#model-store-panel");
+const modelStatus = document.querySelector("#model-store-status");
+const modelFile = document.querySelector("#model-store-file");
+const modelVersion = document.querySelector("#model-store-version");
+const modelImport = document.querySelector("#model-store-import");
+const modelActivate = document.querySelector("#model-store-activate");
+const modelPath = "/admin/models/cellposesam";
+
+async function refreshModelStore(preferred) {
+  const store = await apiGet(modelPath);
+  modelPanel.classList.toggle("hidden", !store.enabled);
+  if (!store.enabled) return;
+  const selected = preferred || modelVersion.value || store.active;
+  modelVersion.replaceChildren(...store.versions.map((row) => {
+    const option = document.createElement("option");
+    option.value = row.sha256;
+    option.textContent = row.sha256.slice(0, 12) + (row.active ? " · active" : "");
+    return option;
+  }));
+  modelVersion.value = store.versions.some((row) => row.sha256 === selected)
+    ? selected : modelVersion.options[0]?.value || "";
+  modelActivate.disabled = !modelVersion.value;
+  modelStatus.textContent = store.active === "legacy"
+    ? "CellposeSAM uses the original weights file."
+    : store.active
+      ? "Active CellposeSAM version: " + store.active.slice(0, 12)
+      : "CellposeSAM weights can be added when you need segmentation.";
+}
+
+async function changeModels(action) {
+  modelImport.disabled = true;
+  modelActivate.disabled = true;
+  try {
+    await action();
+  } catch (error) {
+    modelStatus.textContent = String(error);
+  } finally {
+    modelImport.disabled = false;
+    modelActivate.disabled = !modelVersion.value;
+  }
+}
+
+modelImport?.addEventListener("click", () => changeModels(async () => {
+  const file = modelFile.files[0];
+  if (!file) {
+    modelStatus.textContent = "Choose a weights file.";
+    return;
+  }
+  modelStatus.textContent = "Importing weights…";
+  const {sha256} = await apiJson(modelPath, {
+    method: "POST",
+    headers: {"Content-Type": "application/octet-stream"},
+    body: file,
+  });
+  modelFile.value = "";
+  await refreshModelStore(sha256);
+  modelStatus.textContent += " Imported version " + sha256.slice(0, 12) + ".";
+}));
+
+modelActivate?.addEventListener("click", () => changeModels(async () => {
+  await apiJson(modelPath + "/active/" + encodeURIComponent(modelVersion.value), {method: "PUT"});
+  await refreshModelStore();
+}));
+
+const computePanel = document.querySelector("#compute-release-panel");
+const computeStatus = document.querySelector("#compute-release-status");
+const computeVersion = document.querySelector("#compute-release-version");
+const computePath = "/admin/compute-releases";
+let computeCatalog = null;
+let computeActionInProgress = false;
+
+function renderComputeWorkers() {
+  const sha = computeVersion.value;
+  const workers = document.querySelector("#compute-release-workers");
+  workers.replaceChildren(...computeCatalog.workers.map((worker) => {
+    const li = document.createElement("li");
+    const name = worker.ready.includes(sha) ? "Ready" : worker.error || "Waiting for preparation";
+    li.textContent = `${worker.target} · ${worker.online ? name : "Offline"}`;
+    return li;
+  }));
+  document.querySelector("#compute-release-prepare").disabled = computeActionInProgress || !sha;
+  document.querySelector("#compute-release-publish").disabled = computeActionInProgress || !sha
+    || !computeCatalog.workers.some((worker) => worker.online && worker.ready.includes(sha));
+}
+
+async function refreshComputeReleases(preferred) {
+  computeCatalog = await apiGet(computePath);
+  const selected = preferred || computeVersion.value || computeCatalog.active;
+  const releases = computeCatalog.releases;
+  const describe = (sha) => releases.find((row) => row.sha256 === sha)?.name || "None";
+  computeVersion.replaceChildren(...releases.map((release) => {
+    const option = document.createElement("option");
+    option.value = release.sha256;
+    option.textContent = `${release.name} · ${release.sha256.slice(0, 12)} · ${Object.values(release.tools).join(", ")}`;
+    return option;
+  }));
+  computeVersion.value = releases.some((release) => release.sha256 === selected)
+    ? selected : computeVersion.options[0]?.value || "";
+  computeStatus.textContent = `Published: ${describe(computeCatalog.active)}. In preparation: ${describe(computeCatalog.staged)}.`;
+  computePanel.classList.remove("hidden");
+  renderComputeWorkers();
+}
+
+async function changeComputeRelease(action) {
+  if (computeActionInProgress) return;
+  computeActionInProgress = true;
+  try {
+    if (computeCatalog) renderComputeWorkers();
+    await action();
+  } catch (error) {
+    computeStatus.textContent = String(error);
+  } finally {
+    computeActionInProgress = false;
+    if (computeCatalog) renderComputeWorkers();
+  }
+}
+
+computeVersion?.addEventListener("change", renderComputeWorkers);
+document.querySelector("#compute-release-refresh")?.addEventListener("click", () =>
+  changeComputeRelease(() => refreshComputeReleases()));
+document.querySelector("#compute-release-upload")?.addEventListener("click", () => changeComputeRelease(async () => {
+  const input = document.querySelector("#compute-release-file");
+  const file = input.files[0];
+  if (!file) throw new Error("Choose a release ZIP package.");
+  computeStatus.textContent = "Uploading the package…";
+  const release = await apiJson(computePath, {
+    method: "POST", headers: {"Content-Type": "application/octet-stream"}, body: file,
+  });
+  input.value = "";
+  await refreshComputeReleases(release.sha256);
+}));
+for (const action of ["prepare", "publish"]) {
+  document.querySelector(`#compute-release-${action}`)?.addEventListener("click", () => changeComputeRelease(async () => {
+    const sha = computeVersion.value;
+    await apiJson(`${computePath}/${encodeURIComponent(sha)}/${action}`, {method: "PUT"});
+    await refreshComputeReleases(sha);
+  }));
+}
+
+
 async function refreshDashboard() {
   if (!state.currentUser && !state.userKey) {
     updateSessionUi();
@@ -6731,6 +6996,18 @@ async function refreshDashboard() {
   }
 
   const refreshTasks = [];
+  if (modelPanel && isAdmin()) {
+    refreshTasks.push(refreshModelStore().catch((error) => {
+      modelPanel.classList.remove("hidden");
+      modelStatus.textContent = String(error);
+    }));
+  }
+  if (computePanel && state.currentUser?.role === "admin") {
+    refreshTasks.push(refreshComputeReleases().catch((error) => {
+      computePanel.classList.remove("hidden");
+      computeStatus.textContent = String(error);
+    }));
+  }
   if (pageFlags.hasDashboardView) {
     refreshTasks.push(refreshDashboardActivity());
   }
@@ -10028,7 +10305,9 @@ async function changeMyPassword() {
   }
   const values = await openFormDialog({
     title: "Change password",
-    description: `Account: ${state.currentUser.user_key}`,
+    description: state.currentUser.initial_password_change_required
+      ? "This account still uses its initial password. Choose a new password."
+      : `Account: ${state.currentUser.user_key}`,
     submitLabel: "Update password",
     fields: [
       { name: "currentPassword", label: "Current password", type: "password", required: true },
@@ -10052,6 +10331,8 @@ async function changeMyPassword() {
     current_password: currentPassword,
     new_password: newPassword,
   });
+  state.currentUser.initial_password_change_required = false;
+  updateSessionUi();
   setStatus("Password updated.");
 }
 
@@ -10497,10 +10778,17 @@ if (els.openExecutionTargetConfigButton) els.openExecutionTargetConfigButton.add
     window.alert(String(error));
   }
 });
-if (els.applyWorkerInstancesButton) els.applyWorkerInstancesButton.addEventListener("click", () => applyWorkerInstances().catch((error) => {
-  setStatus(String(error));
-  window.alert(String(error));
-}));
+els.applyWorkerInstancesButton?.addEventListener("click", async () => {
+  const target = state.editingExecutionTarget;
+  setWorkerScaleFeedback("");
+  try {
+    await applyWorkerInstances();
+  } catch (error) {
+    const message = executionTargetErrorMessage(error);
+    if (state.editingExecutionTarget?.id === target?.id) setWorkerScaleFeedback(message);
+    setStatus(message);
+  }
+});
 if (els.purgeQueuedJobsButton) els.purgeQueuedJobsButton.addEventListener("click", () => purgeQueuedJobs().catch((error) => {
   setStatus(String(error));
   window.alert(String(error));
@@ -10509,10 +10797,10 @@ if (els.applyExecutionTargetDrainButton) els.applyExecutionTargetDrainButton.add
   setStatus(String(error));
   window.alert(String(error));
 }));
-if (els.saveExecutionTargetButton) els.saveExecutionTargetButton.addEventListener("click", () => saveExecutionTarget().catch((error) => {
-  setStatus(String(error));
-  window.alert(String(error));
-}));
+els.saveExecutionTargetButton?.addEventListener("click", saveExecutionTarget);
+document.querySelector("#target-settings")?.addEventListener("input", () => {
+  if (!executionTargetSavePending) setExecutionTargetSaveFeedback("");
+});
 if (els.jobPrioritySettingsTableBody) els.jobPrioritySettingsTableBody.addEventListener("input", (event) => {
   if (!event.target.closest("[data-job-priority-kind], [data-job-resource-kind]")) {
     return;

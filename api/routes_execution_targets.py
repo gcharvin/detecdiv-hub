@@ -99,7 +99,14 @@ def update_execution_target(
         target.status = payload.status
     if payload.metadata_json is not None:
         merged = dict(target.metadata_json or {})
-        merged.update(payload.metadata_json)
+        if merged.get("worker_manager_driver") == "compose":
+            if merged.get("worker_scale_state") in {"requested", "waiting_for_jobs", "applying"}:
+                if ("drain_new_jobs" in payload.metadata_json and not payload.metadata_json["drain_new_jobs"]):
+                    raise HTTPException(409, "Wait for local scaling to finish before disabling drain.")
+            merged.update(payload.metadata_json)
+            merged["worker_autoscale_enabled"] = False
+        else:
+            merged.update(payload.metadata_json)
         target.metadata_json = merged
 
     db.commit()
@@ -128,10 +135,15 @@ def scale_execution_target_workers(
         manager_online = False
     if not manager_online:
         raise HTTPException(status_code=503, detail="Compute-host worker manager is offline; configure it on the worker host before scaling.")
-    cpu_budget = int(metadata.get("worker_cpu_capacity") or 36)
+    compose = metadata.get("worker_manager_driver") == "compose"
+    if compose and metadata.get("worker_scale_state") == "applying":
+        raise HTTPException(409, "A local worker count change is already being applied.")
+    cpu_budget = int(metadata.get("worker_cpu_capacity") or (64 if compose else 36))
+    if compose:
+        cpu_budget = min(cpu_budget, 64)
     if payload.worker_instances > cpu_budget:
         raise HTTPException(status_code=422, detail=f"At most {cpu_budget} workers fit the compute CPU budget.")
-    if metadata.get("worker_autoscale_enabled", True):
+    if not compose and metadata.get("worker_autoscale_enabled", True):
         metadata["worker_autoscale_enabled"] = True
         metadata["worker_instances_baseline"] = payload.worker_instances
         metadata["worker_scale_state"] = "automatic"
@@ -144,6 +156,8 @@ def scale_execution_target_workers(
             message=f"Automatic workers: baseline {payload.worker_instances}; pool grows with admissible queued jobs within CPU/RAM/VRAM/disk budgets.",
             metadata_json=target.metadata_json or {},
         )
+    if compose:
+        metadata["worker_autoscale_enabled"] = False
     metadata.setdefault("worker_scale_previous_drain", bool(metadata.get("drain_new_jobs")))
     metadata["drain_new_jobs"] = True
     metadata["worker_instances_desired"] = payload.worker_instances

@@ -78,6 +78,45 @@
             <a class="button" href="/web/admin-webserver-backup.html">Webserver Backup</a>
           </div>
         </section>
+        <section id="compute-release-panel" class="panel hidden">
+          <div class="panel-header">
+            <div>
+              <h2>Compute Releases</h2>
+              <p>Prepare a package on the workers, then publish it for new Python runs.</p>
+            </div>
+            <button type="button" id="compute-release-refresh">Refresh</button>
+          </div>
+          <p id="compute-release-status" class="muted" role="status"></p>
+          <div class="toolbar">
+            <label class="field"><span>Release package</span><input id="compute-release-file" type="file" accept=".zip" /></label>
+            <button type="button" id="compute-release-upload">Import package</button>
+            <label class="field"><span>Version</span><select id="compute-release-version"></select></label>
+            <button type="button" id="compute-release-prepare">Prepare on workers</button>
+            <button type="button" id="compute-release-publish">Publish for new runs</button>
+          </div>
+          <ul id="compute-release-workers"></ul>
+        </section>
+        <section id="model-store-panel" class="panel hidden">
+          <div class="panel-header">
+            <div>
+              <h2>Python models</h2>
+              <p id="model-store-status" class="muted" role="status"></p>
+            </div>
+          </div>
+          <div class="toolbar">
+            <label class="field">
+              <span>CellposeSAM weights</span>
+              <input id="model-store-file" type="file" />
+            </label>
+            <button type="button" id="model-store-import">Import weights</button>
+            <label class="field">
+              <span>Installed version</span>
+              <select id="model-store-version"></select>
+            </label>
+            <button type="button" id="model-store-activate">Activate</button>
+          </div>
+        </section>
+
         <section class="panel">
           <div class="panel-header">
             <div>
@@ -116,7 +155,6 @@
       </footer>
     </div>
 
-    <script src="/web/app.js?v=execution-dashboard1" defer></script>
+    <script src="/web/app.js?v=run-support1" defer></script>
   </body>
 </html>
-

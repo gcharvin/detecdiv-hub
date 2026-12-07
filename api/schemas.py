@@ -43,6 +43,7 @@ class UserSummary(HubBaseModel):
     role: str
     is_active: bool
     admin_portal_access: bool = False
+    initial_password_change_required: bool = False
     lab_status: str = "yes"
     default_path: str | None = None
     project_bytes: int = 0

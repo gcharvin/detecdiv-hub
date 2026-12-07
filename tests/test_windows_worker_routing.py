@@ -6,7 +6,8 @@ import pytest
 from sqlalchemy import select
 from sqlalchemy.dialects import postgresql
 
-from api.models import Job
+from api.models import ExecutionTarget, Job
+from worker.https_worker import parse_worker_args
 from worker.path_mappings import (
     map_payload_path_fields,
     map_worker_path,
@@ -48,7 +49,7 @@ def test_windows_worker_only_selects_explicit_target_and_pipeline_runs():
     target_id = uuid4()
     stmt = apply_worker_job_filters(
         select(Job),
-        target=SimpleNamespace(id=target_id),
+        target=ExecutionTarget(id=target_id, supports_python=False),
         claim_unassigned_jobs=False,
         allowed_job_kinds=("pipeline_run",),
     )
@@ -57,6 +58,7 @@ def test_windows_worker_only_selects_explicit_target_and_pipeline_runs():
     assert f"jobs.execution_target_id = '{target_id}'" in sql
     assert "jobs.execution_target_id IS NULL" not in sql
     assert "pipeline_run" in sql
+    assert "worker_transport" in sql and "!= 'https'" in sql
 
 
 def test_worker_path_mapping_rejects_relative_roots():
@@ -96,3 +98,30 @@ def test_pipeline_copy_uses_worker_paths_and_keeps_original_audit(tmp_path):
         tmp_path / "share" / "models" / "model.mat"
     )
     assert read_dependency_audit_for_payload(payload) == audit
+
+
+
+def test_https_matlab_config_resolves_paths_and_can_override_gpu_at_launch(tmp_path):
+    config = tmp_path / "worker.toml"
+    config.write_text(
+        'engine = "matlab"\n'
+        'device = "gpu"\n'
+        'hub = "https://hub.example"\n'
+        'identity = "identity.json"\n'
+        'matlab_repo = "release"\n',
+        encoding="utf-8",
+    )
+    args = parse_worker_args(["--config", str(config)])
+    assert args.engine == "matlab"
+    assert args.device == "gpu"
+    assert args.identity == tmp_path / "identity.json"
+    assert args.matlab_repo == tmp_path / "release"
+    assert parse_worker_args(["--config", str(config), "--device", "cpu"]).device == "cpu"
+
+
+def test_https_python_defaults_to_cpu():
+    command = ["--hub", "https://hub.example", "--identity", "identity.json"]
+    assert parse_worker_args(command).device == "cpu"
+    with pytest.raises(SystemExit) as exc:
+        parse_worker_args([*command, "--device", "gpu"])
+    assert exc.value.code == 2

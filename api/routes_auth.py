@@ -173,6 +173,12 @@ def change_my_password(
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="New password is required")
     if not verify_password(payload.current_password, current_user.password_hash):
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Current password is invalid")
+    if current_user.initial_password_change_required:
+        if verify_password(payload.new_password, current_user.password_hash):
+            raise HTTPException(400, "Choose a password different from the initial password.")
+        metadata = dict(current_user.metadata_json or {})
+        metadata.pop("initial_password_change_required", None)
+        current_user.metadata_json = metadata
     set_user_password(db, user=current_user, password=payload.new_password)
     db.commit()
     return {"status": "password_updated"}

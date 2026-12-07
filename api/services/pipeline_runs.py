@@ -8,6 +8,7 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from api.models import ExecutionTarget, Job, Pipeline, Project, User
+from api.services.compute_releases import release_state, target_has_release
 from api.schemas import (
     PipelineRunCreateRequest,
     PipelineRunPreflightIssue,
@@ -27,6 +28,11 @@ PIPELINE_REF_PATH_KEYS = ("pipeline_bundle_uri", "pipeline_json_path", "export_m
 
 def python_pipeline_ready(target: ExecutionTarget) -> bool:
     return target.supports_python and (target.metadata_json or {}).get("python_pipeline_ready") is True
+
+
+def https_matlab_target(target: ExecutionTarget) -> bool:
+    metadata = target.metadata_json or {}
+    return metadata.get("worker_transport") == "https" and metadata.get("worker_engine") == "matlab"
 
 
 def requested_execution_target_id(payload: PipelineRunCreateRequest) -> UUID | None:
@@ -64,13 +70,16 @@ def normalized_pipeline_run_params(
     if requested_target_id is not None:
         execution["execution_target_id"] = str(requested_target_id)
 
+    execution.pop("worker_transport", None)
+    execution.pop("compute_release", None)
     execution.setdefault("requested_mode", payload.requested_mode)
     execution.setdefault("allow_gui", False)
     execution.setdefault("interactive", False)
     execution.setdefault("save_project", payload.project_id is not None)
 
     client_context.setdefault("submitted_via", submitted_via)
-    client_context.setdefault("submitted_by_user_key", current_user.user_key)
+    client_context["submitted_by_user_key"] = current_user.user_key
+    client_context.pop("rerun_of_job_id", None)
     client_context.setdefault("schema", "pipeline_run_contract_v1")
 
     return {
@@ -119,6 +128,7 @@ def preflight_pipeline_run_request(
     payload: PipelineRunCreateRequest,
     current_user: User,
     submitted_via: str = "hub_web",
+    pinned_compute_release: str | None = None,
 ) -> PipelineRunPreflightResult:
     issues: list[PipelineRunPreflightIssue] = []
     pipeline = resolve_pipeline_for_request(session, payload=payload)
@@ -250,6 +260,7 @@ def preflight_pipeline_run_request(
     if engine not in ("matlab", "python"):
         issues.append(issue("error", "unsupported_pipeline_engine", "Choose MATLAB or Python."))
     if engine == "python":
+        published_release = pinned_compute_release or release_state(session).get("active")
         if project is None or requested_mode == "local":
             issues.append(issue("error", "python_server_project_required", "Python Hub runs need a registered server project."))
         digest = pipeline_ref.get("sha256")
@@ -274,6 +285,8 @@ def preflight_pipeline_run_request(
                 )
                 if python_pipeline_ready(candidate)
                 and (not isinstance(gpu, dict) or gpu.get("mode") != "force_gpu" or candidate.supports_gpu)
+                and (not published_release or (candidate.metadata_json or {}).get("worker_transport") != "https"
+                     or target_has_release(candidate, published_release))
             ]
             if len(candidates) == 1:
                 target = candidates[0]
@@ -282,9 +295,29 @@ def preflight_pipeline_run_request(
                 issues.append(issue("error", "python_target_required", "Choose an online target with the Python pipeline runtime and requested device."))
         if target is not None and not python_pipeline_ready(target):
             issues.append(issue("error", "execution_target_lacks_python_pipeline", "The target has no Python pipeline runtime."))
+        if pinned_compute_release and target is not None and (target.metadata_json or {}).get("worker_transport") != "https":
+            issues.append(issue("error", "compute_release_target_required", "This run requires an HTTPS worker with its pinned compute release."))
         if target is not None and isinstance(gpu, dict) and gpu.get("mode") == "force_gpu" and not target.supports_gpu:
             issues.append(issue("error", "execution_target_lacks_gpu", "The Python pipeline requests a GPU."))
+        if target is not None and (target.metadata_json or {}).get("worker_transport") == "https" and published_release:
+            execution["compute_release"] = published_release
+            if not target_has_release(target, published_release):
+                issues.append(issue("error", "compute_release_not_ready", "The selected worker has not prepared the required compute release."))
         normalized["execution"] = execution
+    if engine == "matlab" and target is not None and https_matlab_target(target):
+        run = normalized["run_request"]
+        gpu = run.get("gpu")
+        if gpu is None:
+            gpu = {}
+        if (
+            project is None or requested_mode == "local" or run.get("ingest_raw_dataset")
+            or is_classifier_scoped_pipeline_run(normalized)
+        ):
+            issues.append(issue("error", "https_matlab_scope", "Choose a registered project pipeline without raw ingestion for this MATLAB HTTPS target."))
+        if not isinstance(gpu, dict) or gpu.get("mode") not in (None, "module_default", "force_cpu", "force_gpu"):
+            issues.append(issue("error", "matlab_device_invalid", "Choose CPU or GPU for this MATLAB pipeline."))
+        elif gpu.get("mode") == "force_gpu" and (not target.supports_gpu or target.status != "online"):
+            issues.append(issue("error", "execution_target_lacks_gpu", "The MATLAB worker has not confirmed GPU access."))
     if bool(execution.get("allow_gui")):
         issues.append(
             issue(
@@ -408,12 +441,16 @@ def create_pipeline_run_job(
     payload: PipelineRunCreateRequest,
     current_user: User,
     submitted_via: str = "hub_web",
+    rerun_of_job: Job | None = None,
+    record_submitter: bool = True,
 ) -> Job:
     preflight = preflight_pipeline_run_request(
         session,
         payload=payload,
         current_user=current_user,
         submitted_via=submitted_via,
+        pinned_compute_release=(rerun_of_job.params_json.get("execution") or {}).get("compute_release")
+        if rerun_of_job else None,
     )
     if not preflight.can_submit:
         issue_codes = {item.code for item in preflight.issues if item.severity == "error"}
@@ -454,6 +491,8 @@ def create_pipeline_run_job(
             "engine": "python", "requested_mode": "server", "save_project": False,
             "allow_gui": False, "interactive": False,
         }
+        if params["execution"].get("compute_release"):
+            execution["compute_release"] = params["execution"]["compute_release"]
         params["execution"] = execution
         params["project_ref"] = {
             "project_id": str(project.id),
@@ -475,11 +514,25 @@ def create_pipeline_run_job(
     # does not require resubmitting the run or changing its pinned code SHA.
     if execution.get("engine") == "python":
         code_target_id = preflight.execution_target_id
+        assigned_target = session.get(ExecutionTarget, code_target_id)
+        if (assigned_target.metadata_json or {}).get("worker_transport") == "https":
+            execution["worker_transport"] = "https"
     else:
-        versioned_target(session, requested_target_id)
         code_target_id = requested_target_id
+        assigned_target = session.get(ExecutionTarget, code_target_id) if code_target_id else None
+        if assigned_target and https_matlab_target(assigned_target):
+            execution = preflight.normalized_payload["execution"]
+            execution.pop("cancel_token_file", None)
+            execution.update(engine="matlab", worker_transport="https")
+            run_request = preflight.normalized_payload["run_request"]
+            gpu = run_request.get("gpu") or {}
+            run_request["gpu"] = {"mode": "force_gpu" if gpu.get("mode") == "force_gpu" else "force_cpu"}
+        else:
+            versioned_target(session, requested_target_id)
     context = dict(preflight.normalized_payload.get("client_context") or {})
     context["target_selection"] = "explicit" if requested_target_id else "automatic"
+    if rerun_of_job is not None:
+        context["rerun_of_job_id"] = str(rerun_of_job.id)
     preflight.normalized_payload["client_context"] = context
     if code_target_id:
         preflight.normalized_payload["execution"]["execution_target_id"] = str(code_target_id)
@@ -492,6 +545,7 @@ def create_pipeline_run_job(
         requested_mode=payload.requested_mode,
         priority=payload.priority,
         requested_by=payload.requested_by or current_user.user_key,
+        submitted_by_user_id=current_user.id if record_submitter else None,
         requested_from_host=payload.requested_from_host,
         params_json=preflight.normalized_payload,
         status="queued",

@@ -17,6 +17,7 @@ from api.services.pipeline_runs import create_pipeline_run_job, preflight_pipeli
 from api.services.project_locks import release_project_locks_for_job
 from api.services.users import (
     ensure_project_readable,
+    get_current_identity,
     get_current_user,
     project_access_filter,
     user_can_edit_project,
@@ -27,11 +28,21 @@ from worker.pipeline_run_executor import write_cancel_token
 router = APIRouter(prefix="/pipeline-runs", tags=["pipeline-runs"])
 
 
+def ensure_verified_run_operator(job: Job, user: User, identity) -> None:
+    if job.submitted_by_user_id is None:
+        return
+    if isinstance(identity, tuple) and identity[1] != "session":
+        raise HTTPException(401, "Sign in to the Hub to manage this run.")
+    if user.role not in {"admin", "service"} and job.submitted_by_user_id != user.id:
+        raise HTTPException(403, "Only the submitter or a Hub administrator can manage this run.")
+
+
 @router.post("/{job_id}/force-stop", response_model=PipelineRunSummary)
 def force_stop_pipeline_run(
     job_id: UUID,
     db: Session = Depends(get_db),
     current_user: User = Depends(get_current_user),
+    identity: tuple[User, str] = Depends(get_current_identity),
 ) -> Job:
     # Serialize with worker completion; the API never signals a host process.
     job = db.get(Job, job_id, with_for_update=True, populate_existing=True)
@@ -43,6 +54,7 @@ def force_stop_pipeline_run(
             raise HTTPException(status_code=403, detail="Project edit access required")
     elif current_user.role not in {"admin", "service"}:
         raise HTTPException(status_code=404, detail="Pipeline run not found")
+    ensure_verified_run_operator(job, current_user, identity)
     if job.status not in {"running", "cancelling"}:
         raise HTTPException(status_code=409, detail=f"Cannot force-stop a {job.status} pipeline run")
     runtime = (job.result_json or {}).get("worker_runtime") or {}
@@ -91,13 +103,15 @@ def list_pipeline_runs(
 def create_pipeline_run(
     payload: PipelineRunCreateRequest,
     db: Session = Depends(get_db),
-    current_user: User = Depends(get_current_user),
+    identity: tuple[User, str] = Depends(get_current_identity),
 ) -> Job:
+    current_user, identity_mode = identity
     return create_pipeline_run_job(
         db,
         payload=payload,
         current_user=current_user,
         submitted_via="hub_web",
+        record_submitter=identity_mode == "session",
     )
 
 
@@ -109,13 +123,15 @@ def create_pipeline_run(
 def submit_prepared_pipeline_run(
     payload: PipelineRunCreateRequest,
     db: Session = Depends(get_db),
-    current_user: User = Depends(get_current_user),
+    identity: tuple[User, str] = Depends(get_current_identity),
 ) -> Job:
+    current_user, identity_mode = identity
     return create_pipeline_run_job(
         db,
         payload=payload,
         current_user=current_user,
         submitted_via="local_client",
+        record_submitter=identity_mode == "session",
     )
 
 
@@ -154,8 +170,9 @@ def cancel_pipeline_run(
     job_id: UUID,
     db: Session = Depends(get_db),
     current_user: User = Depends(get_current_user),
+    identity: tuple[User, str] = Depends(get_current_identity),
 ) -> Job:
-    job = db.get(Job, job_id)
+    job = db.get(Job, job_id, with_for_update=True)
     if job is None or (job.params_json or {}).get("job_kind") != "pipeline_run":
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Pipeline run not found")
     if job.project_id is not None:
@@ -168,6 +185,7 @@ def cancel_pipeline_run(
     elif current_user.role not in {"admin", "service"}:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Pipeline run not found")
 
+    ensure_verified_run_operator(job, current_user, identity)
     if job.status in {"done", "failed"}:
         raise HTTPException(
             status_code=status.HTTP_409_CONFLICT,
@@ -193,7 +211,9 @@ def cancel_pipeline_run(
     else:
         job.status = "cancelling"
         job.heartbeat_at = now
-        write_cancel_token(job)
+        execution = (job.params_json or {}).get("execution") or {}
+        if execution.get("worker_transport") != "https":
+            write_cancel_token(job)
 
     job.updated_at = now
     db.commit()
@@ -207,6 +227,7 @@ def update_pipeline_run(
     payload: PipelineRunUpdateRequest,
     db: Session = Depends(get_db),
     current_user: User = Depends(get_current_user),
+    identity: tuple[User, str] = Depends(get_current_identity),
 ) -> Job:
     job = db.get(Job, job_id)
     if job is None or (job.params_json or {}).get("job_kind") != "pipeline_run":
@@ -217,6 +238,8 @@ def update_pipeline_run(
             detail="Running pipeline runs cannot be edited",
         )
     saved_execution = (job.params_json or {}).get("execution") or {}
+    if saved_execution.get("worker_transport") == "https":
+        raise HTTPException(status_code=409, detail="Prepare and submit a new run to change an HTTPS pipeline.")
     if saved_execution.get("engine") == "python" or (
         payload.execution is not None and "engine" in payload.execution
         and payload.execution["engine"] != "matlab"
@@ -233,6 +256,7 @@ def update_pipeline_run(
     elif current_user.role not in {"admin", "service"}:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Pipeline run not found")
 
+    ensure_verified_run_operator(job, current_user, identity)
     if payload.project_id is not None:
         job.project_id = payload.project_id
     if payload.pipeline_id is not None:
@@ -266,6 +290,7 @@ def update_pipeline_run(
     if payload.execution is not None:
         merged = dict(params_json.get("execution") or {})
         merged.update(payload.execution)
+        merged.pop("worker_transport", None)
         from api.services.matlab_code_versions import pin_execution
         params_json["execution"] = pin_execution(db, merged)
     if payload.client_context is not None:

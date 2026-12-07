@@ -70,6 +70,10 @@ class User(Base):
     )
 
 
+    @property
+    def initial_password_change_required(self) -> bool:
+        return (self.metadata_json or {}).get("initial_password_change_required") is True
+
 class StorageRoot(Base):
     __tablename__ = "storage_roots"
 
@@ -793,6 +797,9 @@ class Job(Base):
     status: Mapped[str] = mapped_column(String, nullable=False, default="queued")
     priority: Mapped[int] = mapped_column(Integer, nullable=False, default=100)
     requested_by: Mapped[str | None] = mapped_column(String)
+    submitted_by_user_id: Mapped[uuid.UUID | None] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("users.id", ondelete="SET NULL")
+    )
     requested_from_host: Mapped[str | None] = mapped_column(String)
     params_json: Mapped[dict] = mapped_column(JSONB, nullable=False, default=dict)
     result_json: Mapped[dict] = mapped_column(JSONB, nullable=False, default=dict)
@@ -813,6 +820,42 @@ class Job(Base):
     raw_dataset: Mapped[RawDataset | None] = relationship()
     artifacts: Mapped[list["Artifact"]] = relationship(back_populates="job")
     project_locks: Mapped[list[ProjectLock]] = relationship(back_populates="job")
+
+
+class RunBugReport(Base):
+    __tablename__ = "run_bug_reports"
+    __table_args__ = (UniqueConstraint("job_id", "reporter_id"),)
+
+    id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
+    job_id: Mapped[uuid.UUID | None] = mapped_column(UUID(as_uuid=True), ForeignKey("jobs.id", ondelete="SET NULL"))
+    reporter_id: Mapped[uuid.UUID | None] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("users.id", ondelete="SET NULL")
+    )
+    reporter_key: Mapped[str] = mapped_column(String, nullable=False)
+    reviewed_by_user_id: Mapped[uuid.UUID | None] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("users.id", ondelete="SET NULL")
+    )
+    description: Mapped[str] = mapped_column(Text, nullable=False)
+    evidence: Mapped[dict] = mapped_column(JSONB, nullable=False)
+    status: Mapped[str] = mapped_column(String, nullable=False, default="open")
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now(), onupdate=func.now()
+    )
+
+
+class ApiWorker(Base):
+    __tablename__ = "api_workers"
+
+    target_id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), ForeignKey("execution_targets.id", ondelete="CASCADE"), primary_key=True)
+    enrollment_hash: Mapped[str | None] = mapped_column(String, unique=True)
+    enrollment_expires_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    token_hash: Mapped[str | None] = mapped_column(String, unique=True)
+    last_seen_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    job_id: Mapped[uuid.UUID | None] = mapped_column(UUID(as_uuid=True), ForeignKey("jobs.id", ondelete="SET NULL"))
+    lease_id: Mapped[uuid.UUID | None] = mapped_column(UUID(as_uuid=True))
+    lease_expires_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    finished_lease_id: Mapped[uuid.UUID | None] = mapped_column(UUID(as_uuid=True))
 
 
 class StorageOptimizationRun(Base):

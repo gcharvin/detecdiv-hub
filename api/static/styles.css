@@ -1098,6 +1098,27 @@ body[data-page="yeast-strains"] .yeast-sort-field select {
   color: var(--muted);
 }
 
+#support-run details {
+  border-top: 1px solid var(--line);
+  margin-top: 14px;
+  padding-top: 12px;
+}
+
+#support-run details form {
+  margin-top: 12px;
+}
+
+.support-answer {
+  margin-top: 10px;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.support-report {
+  border-top: 1px solid var(--line);
+  padding: 14px 0;
+}
+
 .modal-backdrop {
   position: fixed;
   inset: 0;
@@ -1721,6 +1742,10 @@ tbody tr.selected {
 .inline-feedback.warn {
   border-color: rgba(217, 188, 118, 0.45);
   color: var(--warn);
+}
+
+#execution-target-save-feedback {
+  margin: 12px 0 0;
 }
 
 .job-highlight {

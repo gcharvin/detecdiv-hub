@@ -406,6 +406,7 @@ def apply_worker_job_filters(
 ):
     kind = func.coalesce(Job.params_json["job_kind"].as_string(), "generic")
     engine = func.coalesce(Job.params_json["execution"]["engine"].as_string(), "matlab")
+    stmt = stmt.where(func.coalesce(Job.params_json["execution"]["worker_transport"].as_string(), "") != "https")
     if target is None or not (
         target.supports_python and (target.metadata_json or {}).get("python_pipeline_ready") is True
     ):

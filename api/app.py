@@ -1,3 +1,6 @@
+import asyncio
+from contextlib import asynccontextmanager, suppress
+import logging
 import socket
 from pathlib import Path
 
@@ -12,6 +15,7 @@ from api.routes_acquisition_sessions import router as acquisition_sessions_route
 from api.routes_assistant import router as assistant_router
 from api.routes_auth import router as auth_router
 from api.routes_backup import router as backup_router
+from api.routes_compute_releases import router as compute_releases_router
 from api.routes_dashboard import router as dashboard_router
 from api.routes_execution_targets import router as execution_targets_router
 from api.routes_experiments import router as experiments_router
@@ -27,13 +31,39 @@ from api.routes_pipelines import router as pipelines_router
 from api.routes_projects import groups_router, storage_roots_router, users_router
 from api.routes_projects import router as projects_router
 from api.routes_raw_datasets import router as raw_datasets_router
+from api.routes_run_support import router as run_support_router
 from api.routes_storage import router as storage_router
+from api.routes_models import router as models_router
+from api.routes_worker_api import reap_expired, router as worker_api_router
 from api.schemas import HealthResponse
 from api.services.runtime_version import get_runtime_version_info
 from api.services.system_storage import collect_disk_usage, configured_disk_paths
 
 settings = get_settings()
-app = FastAPI(title=settings.app_name, version="0.1.0")
+
+
+async def reap_worker_leases():
+    while True:
+        try:
+            await asyncio.to_thread(reap_expired)
+        except Exception:
+            logging.getLogger(__name__).exception("Could not reap expired HTTPS worker leases.")
+        await asyncio.sleep(15)
+
+
+@asynccontextmanager
+async def lifespan(_app):
+    task = asyncio.create_task(reap_worker_leases()) if settings.worker_api_data_root and settings.worker_api_results_root else None
+    try:
+        yield
+    finally:
+        if task:
+            task.cancel()
+            with suppress(asyncio.CancelledError):
+                await task
+
+
+app = FastAPI(title=settings.app_name, version="0.1.0", lifespan=lifespan)
 app.include_router(matlab_code_router)
 app.include_router(auth_router)
 app.include_router(assistant_router)
@@ -52,10 +82,14 @@ app.include_router(external_systems_router)
 app.include_router(execution_targets_router)
 app.include_router(jobs_router)
 app.include_router(pipeline_runs_router)
+app.include_router(run_support_router)
 app.include_router(legacy_matlab_router)
 app.include_router(pipelines_router)
 app.include_router(indexing_router)
 app.include_router(dashboard_router)
+app.include_router(worker_api_router)
+app.include_router(models_router)
+app.include_router(compute_releases_router)
 
 STATIC_DIR = Path(__file__).resolve().parent / "static"
 

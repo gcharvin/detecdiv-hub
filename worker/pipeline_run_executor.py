@@ -22,6 +22,7 @@ from api.services.project_locks import heartbeat_project_locks_for_job
 from worker.executors.matlab_executor import (
     MatlabCommandForcedStop, build_matlab_batch_command, run_matlab_command,
 )
+from worker.matlab_pipeline_command import build_pipeline_matlab_entrypoint
 from worker.path_mappings import (
     WorkerPathMapping,
     map_payload_path_fields,
@@ -311,18 +312,6 @@ def ensure_cancel_token_path(session: Session, *, job: Job, payload: dict[str, A
         session.commit()
 
     return str(token_path)
-
-
-def build_pipeline_matlab_entrypoint(payload_path: Path, *, matlab_max_threads: int | None,
-                                    work_dir: Path | None = None) -> str:
-    run_command = f"detecdiv_run_pipeline_job('{matlab_escape(str(payload_path))}')"
-    run_command = "setenv('DETECDIV_ROOT', pwd); " + run_command
-    if work_dir is not None:
-        run_command = "setenv('DETECDIV_ROOT', pwd); detecdiv_setup_path(pwd, 'DetecDivRoot', pwd); " + \
-            f"cd('{matlab_escape(str(work_dir))}'); detecdiv_run_pipeline_job('{matlab_escape(str(payload_path))}')"
-    if matlab_max_threads is None:
-        return run_command
-    return f"maxNumCompThreads({matlab_max_threads}); {run_command}"
 
 
 def resolve_matlab_max_threads(session: Session, *, job: Job) -> int | None:
@@ -802,7 +791,3 @@ def attach_pipeline_run_artifacts(
     for row in artifact_rows:
         session.add(row)
     session.flush()
-
-
-def matlab_escape(path: str) -> str:
-    return path.replace("\\", "/").replace("'", "''")

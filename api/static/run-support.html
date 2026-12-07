@@ -1,0 +1,94 @@
+<!DOCTYPE html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>DetecDiv Hub — Run Support</title>
+    <link rel="stylesheet" href="/web/styles.css?v=run-support1" />
+  </head>
+  <body data-page="run-support">
+    <div class="page-shell">
+      <section id="login-panel" class="panel login-panel hidden">
+        <h2>Sign in</h2>
+        <div class="toolbar">
+          <label class="field compact"><span>User key</span><input id="login-user-key" type="text" /></label>
+          <label class="field compact"><span>Password</span><input id="login-password" type="password" /></label>
+          <button id="login-button" class="primary">Sign in</button>
+        </div>
+      </section>
+      <header class="hero">
+        <div><div class="eyebrow">DetecDiv Hub</div><h1 id="run-support-title">Run Support</h1></div>
+        <div class="hero-actions"><div class="session-box">
+          <div id="session-label" class="muted"></div><button id="logout-button">Log out</button>
+        </div></div>
+      </header>
+      <main class="admin-content">
+        <nav class="action-stack" aria-label="Run support">
+          <a class="button-link" href="/web/run-support.html">My runs</a>
+          <a class="button-link" href="/web/run-support.html?view=reports">My reports</a>
+        </nav>
+        <p id="run-support-feedback" class="inline-feedback warn hidden" role="status"></p>
+        <section id="support-run-picker" class="panel execution-panel hidden">
+          <label class="field compact"><span>My runs</span><select id="support-run-select"></select></label>
+          <p id="support-run-empty" class="muted hidden">Open a run from its project to diagnose it.</p>
+        </section>
+        <section id="support-run" class="panel execution-panel hidden">
+          <div class="panel-header">
+            <h2 id="support-run-heading">Run evidence</h2>
+            <a id="support-project-link" class="button-link" href="/web/index.html">Open project</a>
+          </div>
+          <div id="support-run-evidence"></div>
+          <details>
+            <summary>Ask the assistant about this run</summary>
+            <div id="support-diagnostic-history" aria-live="polite"></div>
+            <form id="support-diagnostic-form" class="assistant-form">
+              <label class="field"><span>Question</span><textarea name="question" maxlength="1500" required placeholder="What can I check or change?"></textarea></label>
+              <button type="submit">Ask assistant</button>
+              <div id="support-diagnostic-answer" class="support-answer" role="status"></div>
+            </form>
+          </details>
+          <details id="support-rerun-panel">
+            <summary>Correct and rerun</summary>
+            <form id="support-rerun-form">
+              <div class="toolbar">
+                <label class="field compact"><span>Device</span><select name="device">
+                  <option value="">Original device</option><option value="force_cpu">CPU</option><option value="force_gpu">GPU</option>
+                </select></label>
+                <label class="field compact"><span>Frames (comma-separated)</span><input name="frames" type="text" /></label>
+                <label class="field compact"><span>Channels (comma-separated)</span><input name="channels" type="text" /></label>
+              </div>
+              <button type="submit" class="primary">Validate &amp; rerun</button>
+              <div id="support-rerun-result" class="support-answer" role="status"></div>
+            </form>
+          </details>
+          <p id="support-rerun-unavailable" class="muted hidden"></p>
+          <details>
+            <summary>Report a problem</summary>
+            <form id="support-report-form">
+              <p class="muted">The Hub includes the run evidence shown above.</p>
+              <label class="field"><span>What happened?</span><textarea name="description" rows="4" maxlength="4000" required></textarea></label>
+              <button type="submit" class="primary">Submit bug report</button>
+              <div id="support-report-result" class="support-answer" role="status"></div>
+            </form>
+          </details>
+        </section>
+        <section id="support-reports" class="panel execution-panel hidden">
+          <div class="panel-header">
+            <label class="field compact"><span>Status</span><select id="support-reports-filter">
+              <option value="">All statuses</option><option value="open">Open</option>
+              <option value="in_progress">In progress</option><option value="resolved">Resolved</option>
+            </select></label>
+          </div>
+          <div id="support-report-list"></div>
+          <div class="toolbar">
+            <button type="button" id="support-reports-prev" disabled>Previous</button>
+            <button type="button" id="support-reports-next" disabled>Next</button>
+          </div>
+        </section>
+      </main>
+      <footer class="footer"><div id="status-line"></div></footer>
+    </div>
+    <script src="/web/app.js?v=run-support1" defer></script>
+    <script src="/web/run-support.js?v=1" defer></script>
+  </body>
+</html>

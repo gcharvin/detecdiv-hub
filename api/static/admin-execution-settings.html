@@ -4,7 +4,7 @@
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
     <title>Detecdiv server - Execution Settings</title>
-    <link rel="stylesheet" href="/web/styles.css?v=execution-dashboard1" />
+    <link rel="stylesheet" href="/web/styles.css?v=execution-settings-feedback1" />
   </head>
   <body data-page="admin-execution-settings">
     <div class="page-shell">
@@ -145,7 +145,7 @@
                 <option value="true">yes</option>
               </select>
             </label>
-            <label class="field compact">
+            <label class="field compact" id="execution-target-concurrency-field">
               <span>Max concurrent jobs</span>
               <input id="execution-target-max-concurrent-jobs" type="number" min="1" step="1" value="1" />
             </label>
@@ -153,23 +153,25 @@
               <span>MATLAB max threads</span>
               <input id="execution-target-matlab-max-threads" type="number" min="1" step="1" placeholder="18" />
             </label>
-            <label class="field compact">
+            <label class="field compact" id="execution-target-scale-field">
               <span id="execution-target-worker-instances-label">Worker baseline (automatic growth)</span>
               <input id="execution-target-worker-instances" type="number" min="1" step="1" value="1" />
-              <small id="execution-target-scale-status" class="muted" role="status"></small>
             </label>
             <label class="field compact checkbox-field">
               <span>Drain new jobs</span>
               <input id="execution-target-drain-new-jobs" type="checkbox" />
             </label>
           </div>
+          <p id="execution-target-scale-status" class="muted hidden" role="status"></p>
           <div class="toolbar">
             <button id="save-execution-target-button" class="primary">Save settings</button>
-            <button id="apply-worker-instances-button">Apply workers</button>
+            <button id="apply-worker-instances-button" aria-describedby="execution-target-scale-status" disabled>Apply workers</button>
             <button id="apply-execution-target-drain-button">Apply drain</button>
             <button id="cancel-execution-target-edit-button">Reset changes</button>
             <button id="open-execution-target-config-button">Open config</button>
           </div>
+          <p id="execution-target-save-feedback" class="inline-feedback hidden" role="status" aria-atomic="true"></p>
+          <p id="execution-target-scale-feedback" class="muted hidden" role="status"></p>
         </section>
         <section id="job-priorities" class="panel execution-panel">
           <div class="subpanel-header">
@@ -223,6 +225,6 @@
       </footer>
     </div>
 
-    <script src="/web/app.js?v=execution-dashboard1" defer></script>
+    <script src="/web/app.js?v=execution-settings-feedback1" defer></script>
   </body>
 </html>
